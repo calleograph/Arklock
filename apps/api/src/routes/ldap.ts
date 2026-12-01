@@ -32,9 +32,8 @@ import {
 import { ldapDiagnose } from '../auth/ldap-diagnose.js';
 import { CertError, certUploadBytes, parseCertificates } from '../net/certs.js';
 import { chiefRequired } from './chief.js';
-import { isEnrolled, mfaChallenge } from '../auth/mfa.js';
 import { adminGate } from '../auth/adminperm.js';
-import { authOf, createSession, requireAuth } from '../auth/session.js';
+import { authOf, beginSignIn, requireAuth } from '../auth/session.js';
 import type { AppContext } from '../context.js';
 import { circleMembers, circles, sessions, settings, users } from '../db/schema.js';
 import type { Db } from '../db/connect.js';
@@ -873,16 +872,13 @@ export const registerLdapRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
         await grantPendingKeysForUser({ db, appSecret: config.APP_SECRET }, linked.id).catch(
           logGrantFailure,
         );
-      if (await isEnrolled(ctx, linked.id)) {
-        reply.status(200);
-        return mfaChallenge(ctx, linked.id);
-      }
-      const sess = await createSession(
+      const { challenge, session: sess } = await beginSignIn(
         ctx,
         linked.id,
         ipOf(req),
         req.headers['user-agent'] ?? null,
       );
+      if (challenge) return challenge;
       await audit(db, `user:${linked.id}`, 'auth.login', `session:${sess.id}`, {
         ip: ipOf(req),
         via: 'ldap',

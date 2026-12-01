@@ -33,8 +33,8 @@ export default {
       'These preferences apply to new notifications inside Arklock. Existing notifications remain. The organization configures email notices separately.',
     saved: 'Notification preferences saved',
     events: {
-      admin_mfa_reset:
-        'An administrator reset your second factor. Set it up again on the new phone',
+      admin_mfa_reset: 'An administrator reset your second factor. Set it up again in Security',
+      admin_mfa_import: 'An administrator added an OTP token. Use the token code to sign in',
       vault_member_put: 'Vault access assignment saved',
       vault_member_remove: 'Direct vault membership revoked',
       vault_circle_put: 'Your group’s vault access saved',
@@ -357,8 +357,8 @@ export default {
     keyLastUsed: 'used',
     section: 'Two-factor authentication',
     title: 'Second factor',
-    code: 'Authenticator code or backup code',
-    codeHint: 'Six digits from your authenticator app, or a one-time backup code.',
+    code: 'One-time code or backup code',
+    codeHint: 'Enter the six digits from your OTP token or app, or use a one-time backup code.',
     confirm: 'Confirm',
     cancel: 'Cancel',
     expired: 'The sign-in step expired or attempts ran out. Start again.',
@@ -389,15 +389,36 @@ export default {
     vaultQuota: 'File quota per vault, MB (0 = unlimited)',
     entryQuota: 'All files of one entry, MB (up to 10)',
     resetMfa: 'Reset second factor',
-    mfaReset:
-      'The second factor was reset. Tell the employee to sign in with their password and set up the second factor on the new phone.',
+    mfaReset: 'Second factor reset. Tell the employee to set it up again when they sign in.',
     mfaOn: 'Second factor on',
     mfaResetTitle: 'Reset the second factor for “{name}”?',
     mfaResetWhat:
-      'Use this when the employee lost the phone with the code app. The code app, backup codes and access keys are removed. The password, vaults and entries do not change.',
+      'Use this if the employee lost their sign-in device. The one-time code settings, backup codes, and access keys are removed. The password, vaults and entries do not change.',
     mfaResetNext:
       'Next, the employee signs in with their password and sets up the second factor again under “Security”; if the second factor is required, the setup window opens by itself. The employee gets a notification.',
     mfaAdminNotEnrolled: 'Set up two-factor authentication for your own account first',
+    totpImport: {
+      title: 'Connect an OTP token',
+      source:
+        'For a Rutoken OTP, use the seed field from the supplier’s file or the seed from the original token settings. Match the algorithm and period to that profile.',
+      shared:
+        'The employee’s active sessions will end. If the VPN uses this secret, a leak affects both systems.',
+      secret: 'TOTP secret (Base32)',
+      algorithm: 'Algorithm',
+      period: 'Code period',
+      seconds: '{n} seconds',
+      code: 'Current token code',
+      submit: 'Verify and connect',
+      done: 'Token connected. The employee can sign in with the next code from the token.',
+      errors: {
+        invalid_totp_secret: 'Check the TOTP secret. Paste the original value in Base32 format.',
+        invalid_code:
+          'The code did not match. Check the algorithm and period, then try the current token code.',
+        mfa_already_enabled: 'One-time codes are already configured. Refresh the employee card.',
+        mfa_target_inactive: 'The employee account must be active before you can connect a token.',
+        invalid_credentials: 'Check the vault unlock password.',
+      },
+    },
   },
   tokens: {
     title: 'API tokens and command line',

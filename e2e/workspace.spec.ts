@@ -1288,6 +1288,56 @@ test('a lost phone: the administrator resets the second factor from the user car
   await member.context().close();
 });
 
+test('a chief administrator connects a 60-second hardware token and the employee signs in with it', async ({
+  browser,
+}) => {
+  const { base32Encode, totp } = await import('../packages/crypto/dist/index.js');
+  const secret = base32Encode(Uint8Array.from({ length: 32 }, (_, i) => i + 1));
+  const params = { secret, algorithm: 'SHA-256', period: 60 } as const;
+  const step = params.period * 1000;
+  const member = await (await browser.newContext()).newPage();
+  await login(member, MEMBER);
+
+  const page = adminPage;
+  await page.getByTestId(`profile-open-${MEMBER.email}`).click();
+  await page.getByTestId('profile-mfa-import').click();
+  const form = page.getByTestId('profile-mfa-import-form');
+  const code = form.getByTestId('profile-mfa-import-code');
+  const submit = form.getByTestId('profile-mfa-import-do');
+  await form.getByTestId('profile-mfa-import-secret').fill(secret);
+  await form.getByTestId('profile-mfa-import-algorithm').selectOption('SHA256');
+  await form.getByTestId('profile-mfa-import-period').selectOption('60');
+  const password = form.getByTestId('profile-mfa-import-password');
+  if (await password.isVisible()) await password.fill(ADMIN.password);
+
+  const now = Date.now();
+  const near = await Promise.all([-1, 0, 1, 2].map((n) => totp(params, now + n * step)));
+  const wrong = ['000000', '111111', '222222', '333333', '444444'].find((c) => !near.includes(c))!;
+  await code.fill(wrong);
+  await submit.click();
+  await expect(form.getByRole('alert')).toContainText(/Код не подошёл|code did not match/);
+
+  // Use the previous step to leave the current one available for sign-in.
+  const remaining = step - (Date.now() % step);
+  if (remaining < 4_000) await new Promise((resolve) => setTimeout(resolve, remaining + 100));
+  await code.fill(await totp(params, Date.now() - step));
+  await submit.click();
+  await expect(page.getByTestId('profile-mfa-import-done')).toBeVisible();
+  await expect(page.getByTestId(`user-mfa-${MEMBER.email}`)).toBeVisible();
+
+  await member.reload();
+  await expect(member).toHaveURL(/\/login$/);
+  await member.getByTestId('email').fill(MEMBER.email);
+  await member.getByTestId('password').fill(MEMBER.password);
+  await member.getByTestId('submit').click();
+  await expect(member.getByTestId('mfa-code')).toBeVisible({ timeout: 90_000 });
+  await expect(member.getByTestId('vault-select')).toHaveCount(0);
+  await member.getByTestId('mfa-code').fill(await totp(params));
+  await member.getByTestId('submit').click();
+  await expect(member.getByTestId('vault-select')).toBeVisible({ timeout: 90_000 });
+  await member.context().close();
+});
+
 test('two-factor sign-in: enrol, sign out, password alone is not enough, code completes', async ({
   browser,
 }) => {

@@ -28,10 +28,9 @@ import { audit } from '../audit.js';
 import { safeLogin } from '../signin-log.js';
 import { publicUrlOf } from '../public-url.js';
 import { adminPermsOf } from '../auth/adminperm.js';
-import { isEnrolled, mfaChallenge } from '../auth/mfa.js';
 import { notifySecurity } from '../mail/send.js';
 import { loadSmtpProfile, profileIdFor } from '../mail/profiles.js';
-import { authOf, createSession, requireAuth } from '../auth/session.js';
+import { authOf, beginSignIn, requireAuth } from '../auth/session.js';
 import type { AppContext } from '../context.js';
 import {
   circleMembers,
@@ -580,11 +579,13 @@ export const registerAuthRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
     if (u.authSource !== 'local')
       throw new AppError(403, 'external_login_required', 'Sign in with your corporate account');
     // Второй фактор: сессия и ключевой материал выдаются только после проверки кода
-    if (await isEnrolled(ctx, u.id)) {
-      reply.status(200);
-      return mfaChallenge(ctx, u.id);
-    }
-    const s = await createSession(ctx, u.id, ipOf(req), req.headers['user-agent'] ?? null);
+    const { challenge, session: s } = await beginSignIn(
+      ctx,
+      u.id,
+      ipOf(req),
+      req.headers['user-agent'] ?? null,
+    );
+    if (challenge) return challenge;
     await audit(db, `user:${u.id}`, 'auth.login', `session:${s.id}`, { ip: ipOf(req) });
     reply.status(200);
     return { token: s.token, expiresAt: s.expiresAt.toISOString(), user: await bundle(ctx, u) };

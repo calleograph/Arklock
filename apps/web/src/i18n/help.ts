@@ -658,6 +658,7 @@ export const ruHelp = {
     admin_ldap_sync: 'Сверка с каталогом',
     admin_ldap_sync_failed: 'Сбой сверки с каталогом',
     admin_mfa_reset: 'Сброс второго фактора',
+    admin_mfa_import: 'Подключение OTP-токена',
     admin_reauth_failed: 'Неверный пароль разблокировки сейфов при подтверждении',
     admin_role_create: 'Создание роли',
     admin_role_delete: 'Удаление роли',
@@ -866,6 +867,7 @@ export const ruHelp = {
     edit: 'Изменить карточку',
     mfaPasskey: 'второй фактор: ключ',
     mfaTotp: 'второй фактор: код',
+    mfaBoth: 'второй фактор: код или ключ',
     mfaNone: 'без второго фактора',
   },
   grantDlg: {
@@ -1647,6 +1649,7 @@ export const enHelp = {
     admin_ldap_sync: 'Directory sync',
     admin_ldap_sync_failed: 'Directory sync failed',
     admin_mfa_reset: 'Second factor reset',
+    admin_mfa_import: 'OTP token connected',
     admin_reauth_failed: 'Wrong vault unlock password on confirmation',
     admin_role_create: 'Role created',
     admin_role_delete: 'Role deleted',
@@ -1854,6 +1857,7 @@ export const enHelp = {
     edit: 'Edit card',
     mfaPasskey: 'second factor: key',
     mfaTotp: 'second factor: code',
+    mfaBoth: 'second factor: code or key',
     mfaNone: 'no second factor',
   },
   grantDlg: {

@@ -1,10 +1,17 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../context.js';
-import { apiTokens, sessions, settings, users } from '../db/schema.js';
+import {
+  apiTokens,
+  mfaFactors,
+  sessions,
+  settings,
+  users,
+  webauthnCredentials,
+} from '../db/schema.js';
 import { AppError, unauthorized } from '../errors.js';
-import { expiredNow } from '../account-expiry.js';
-import { isEnrolled, mfaPolicy } from './mfa.js';
+import { expireAccounts, expiredNow } from '../account-expiry.js';
+import { isEnrolled, mfaChallenge, mfaPolicy } from './mfa.js';
 import { randomB64url, sha256Hex } from '../security.js';
 import { ldapIdentityProfile, readLdapProfiles } from './ldap-profiles.js';
 
@@ -164,6 +171,15 @@ export async function createSession(
   if (!user || user.disabledAt || (await expiredNow(ctx.db, user, Date.now())))
     throw unauthorized();
   await assertDirectoryActive(ctx, user);
+  return insertSession(ctx, userId, ip, userAgent);
+}
+
+async function insertSession(
+  ctx: AppContext,
+  userId: string,
+  ip: string | null,
+  userAgent: string | null,
+) {
   const token = `aks_${randomB64url(32)}`;
   const now = Date.now();
   const expiresAt = new Date(now + ctx.config.SESSION_MAX_DAYS * 86_400_000);
@@ -177,6 +193,29 @@ export async function createSession(
     userAgent: userAgent?.slice(0, 300) ?? null,
   });
   return { id, token, expiresAt };
+}
+
+export async function beginSignIn(
+  ctx: AppContext,
+  userId: string,
+  ip: string | null,
+  userAgent: string | null,
+) {
+  const result = await ctx.db.transaction(async (tx) => {
+    // Подключение аппаратного фактора берёт ту же блокировку перед отзывом сеансов.
+    const [user] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
+    if (!user || user.disabledAt) throw unauthorized();
+    if (user.accessUntil && user.accessUntil.getTime() <= Date.now()) return null;
+    const signIn = { ...ctx, db: tx };
+    await assertDirectoryActive(signIn, user);
+    if (await isEnrolled(signIn, userId)) return { challenge: await mfaChallenge(signIn, userId) };
+    return { session: await insertSession(signIn, userId, ip, userAgent) };
+  });
+  if (!result) {
+    await expireAccounts(ctx.db);
+    throw unauthorized();
+  }
+  return result;
 }
 
 /** preHandler: требует действительную сессию. Токен хранится в БД только как SHA-256. */
@@ -223,15 +262,26 @@ export function requireAuth(ctx: AppContext) {
     const policy = await mfaPolicy(ctx);
     if (policy === 'all' || (policy === 'admins' && row.user.role === 'admin')) {
       const path = req.url.split('?')[0] ?? '';
-      if (
-        !MFA_EXEMPT.some((p) => path === p || path.startsWith(p + '/')) &&
-        !(await isEnrolled(ctx, row.user.id))
-      ) {
-        throw new AppError(
-          403,
-          'mfa_enrollment_required',
-          'Set up two-factor authentication first',
-        );
+      if (!MFA_EXEMPT.some((p) => path === p || path.startsWith(p + '/'))) {
+        // Импорт фактора и отзыв старого сеанса должны быть видны в одном снимке.
+        const [state] = await ctx.db
+          .select({
+            revokedAt: sessions.revokedAt,
+            totp: mfaFactors.enabledAt,
+            passkey: webauthnCredentials.id,
+          })
+          .from(sessions)
+          .leftJoin(mfaFactors, eq(mfaFactors.userId, sessions.userId))
+          .leftJoin(webauthnCredentials, eq(webauthnCredentials.userId, sessions.userId))
+          .where(eq(sessions.id, row.session.id))
+          .limit(1);
+        if (!state || state.revokedAt) throw unauthorized();
+        if (!state.totp && !state.passkey)
+          throw new AppError(
+            403,
+            'mfa_enrollment_required',
+            'Set up two-factor authentication first',
+          );
       }
     }
     req.auth = row;

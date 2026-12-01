@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import InfoHint from './InfoHint.vue';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { api } from '../services/api';
@@ -9,6 +9,7 @@ import { ledgerAction, ledgerTarget, type LedgerItem } from '../services/ledger'
 import { useAuthStore } from '../stores/auth';
 import Icon from './Icon.vue';
 import UserMemberships from './UserMemberships.vue';
+import UserTotpImport from './UserTotpImport.vue';
 import UserTransfer from './UserTransfer.vue';
 
 /** Карточка сотрудника: статус, группы, сеансы и сейфы в одном месте — без перехода по разделам. */
@@ -35,6 +36,7 @@ interface Profile {
     phone: string | null;
     profileSource: Record<string, 'ldap'>;
     disabled: boolean;
+    pending: boolean;
     disabledReason?: 'manual' | 'directory' | 'offboarding' | 'expired' | null;
     accessUntil?: string | null;
     disabledNote?: string | null;
@@ -151,6 +153,9 @@ async function saveUntil(value: string): Promise<void> {
 // потерянный телефон: администратор снимает второй фактор, сотрудник входит по паролю и настраивает заново
 const mfaAsk = ref(!!props.askMfaReset);
 const mfaDone = ref(false);
+const mfaImportOpen = ref(false);
+const mfaImportDone = ref(false);
+const mfaImportButton = ref<HTMLButtonElement | null>(null);
 // карточка открывается над таблицей: подтверждение прокручивается в поле зрения, даже если строка была внизу
 const mfaConfirm = ref<HTMLElement | null>(null);
 watch(mfaConfirm, (el) => el?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
@@ -161,6 +166,30 @@ const canResetMfa = computed(
     // полного администратора сбрасывает только полный администратор
     (p.value.user.role !== 'admin' || auth.user?.role === 'admin'),
 );
+const canImportMfa = computed(
+  () =>
+    !!auth.user?.chief &&
+    p.value?.user.role === 'member' &&
+    !p.value.user.disabled &&
+    !p.value.user.pending &&
+    (!p.value.user.accessUntil || Date.parse(p.value.user.accessUntil) > Date.now()) &&
+    !p.value.mfa.totp,
+);
+async function closeMfaImport(): Promise<void> {
+  mfaImportOpen.value = false;
+  await nextTick();
+  mfaImportButton.value?.focus();
+}
+async function finishMfaImport(): Promise<void> {
+  mfaImportDone.value = true;
+  mfaImportOpen.value = false;
+  if (p.value) {
+    p.value.mfa.totp = true;
+    p.value.sessionList = [];
+  }
+  await Promise.all([load(), loadRecent()]);
+  emit('changed');
+}
 async function resetMfa(): Promise<void> {
   busy.value = true;
   error.value = '';
@@ -231,22 +260,34 @@ async function endSessions(): Promise<void> {
               :class="p.mfa.totp || p.mfa.passkey ? 'text-emerald-700' : 'text-amber-700'"
               data-testid="profile-mfa"
               >{{
-                p.mfa.passkey
-                  ? t('profile.mfaPasskey')
-                  : p.mfa.totp
-                    ? t('profile.mfaTotp')
-                    : t('profile.mfaNone')
+                p.mfa.passkey && p.mfa.totp
+                  ? t('profile.mfaBoth')
+                  : p.mfa.passkey
+                    ? t('profile.mfaPasskey')
+                    : p.mfa.totp
+                      ? t('profile.mfaTotp')
+                      : t('profile.mfaNone')
               }}</span
             >
           </div>
         </div>
         <div class="flex flex-wrap gap-2">
           <button
-            v-if="canResetMfa && !mfaAsk"
+            v-if="canImportMfa && !mfaAsk && !mfaImportOpen"
+            ref="mfaImportButton"
+            type="button"
+            class="btn"
+            data-testid="profile-mfa-import"
+            @click="((mfaImportOpen = true), (mfaDone = false))"
+          >
+            <Icon name="key" /> {{ t('adminx.totpImport.title') }}
+          </button>
+          <button
+            v-if="canResetMfa && !mfaAsk && !mfaImportOpen"
             type="button"
             class="btn"
             data-testid="profile-mfa-reset"
-            @click="((mfaAsk = true), (mfaDone = false))"
+            @click="((mfaAsk = true), (mfaDone = false), (mfaImportDone = false))"
           >
             <Icon name="key" /> {{ t('adminx.resetMfa') }}
           </button>
@@ -263,6 +304,20 @@ async function endSessions(): Promise<void> {
         </div>
       </header>
 
+      <UserTotpImport
+        v-if="canImportMfa && mfaImportOpen"
+        :user-id="userId"
+        @cancel="closeMfaImport"
+        @done="finishMfaImport"
+      />
+      <p
+        v-if="mfaImportDone"
+        class="notice notice-ok max-w-prose"
+        role="status"
+        data-testid="profile-mfa-import-done"
+      >
+        {{ t('adminx.totpImport.done') }}
+      </p>
       <div
         v-if="mfaAsk && canResetMfa"
         ref="mfaConfirm"

@@ -25,10 +25,9 @@ import {
   verifyIdToken,
   type OidcConfig,
 } from '../auth/oidc.js';
-import { isEnrolled, mfaChallenge } from '../auth/mfa.js';
 import { adminGate } from '../auth/adminperm.js';
 import { CHALLENGE_RE, type LoginOutcome } from '../auth/tickets.js';
-import { authOf, createSession, requireAuth } from '../auth/session.js';
+import { authOf, beginSignIn, requireAuth } from '../auth/session.js';
 import type { AppContext } from '../context.js';
 import { publicUrlOf } from '../public-url.js';
 import { settings, users } from '../db/schema.js';
@@ -317,11 +316,13 @@ export const registerSsoRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async 
         await grantPendingKeysForUser({ db, appSecret: config.APP_SECRET }, u.id).catch(
           logGrantFailure,
         );
-      if (await isEnrolled(ctx, u.id)) {
-        reply.status(200);
-        return mfaChallenge(ctx, u.id);
-      }
-      const sess = await createSession(ctx, u.id, ipOf(req), req.headers['user-agent'] ?? null);
+      const { challenge, session: sess } = await beginSignIn(
+        ctx,
+        u.id,
+        ipOf(req),
+        req.headers['user-agent'] ?? null,
+      );
+      if (challenge) return challenge;
       await audit(db, `user:${u.id}`, 'auth.login', `session:${sess.id}`, {
         ip: ipOf(req),
         via: out.via,
@@ -437,12 +438,18 @@ export const registerSsoRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async 
         logGrantFailure,
       );
     const [u] = await db.select().from(users).where(eq(users.id, body.userId));
-    const sess = await createSession(
+    const { challenge, session: sess } = await beginSignIn(
       ctx,
       body.userId,
       ipOf(req),
       req.headers['user-agent'] ?? null,
     );
+    if (challenge)
+      throw new AppError(
+        409,
+        'invalid_enroll',
+        'Account is ready. Sign in with your second factor',
+      );
     await audit(db, `user:${body.userId}`, `auth.${ident.source}.enroll`, `user:${body.userId}`);
     // «Простой вход»: доменный пароль — единственное доказательство личности при первом входе, поэтому администраторы
     // узнают о каждом таком входе (кто, откуда) и могут проверить, что это сам сотрудник

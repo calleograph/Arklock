@@ -64,13 +64,13 @@ export const registerSharingRoutes: FastifyPluginAsync<{ ctx: AppContext }> = as
   const setting = async <T>(key: string, fallback: T): Promise<T> =>
     ((await db.select().from(settings).where(eq(settings.key, key)))[0]?.value as T) ?? fallback;
 
-  /** Ссылку ещё можно открыть (без учёта квитков). */
-  const openable = (h: typeof handoffs.$inferSelect, now = Date.now()) =>
-    !h.revokedAt &&
-    h.expiresAt.getTime() > now &&
-    h.views < h.maxViews &&
-    !windowClosed(h, now) &&
-    h.ciphertext !== '';
+  const contentAvailable = (h: typeof handoffs.$inferSelect) => {
+    const now = Date.now();
+    return (
+      !h.revokedAt && h.expiresAt.getTime() > now && !windowClosed(h, now) && h.ciphertext !== ''
+    );
+  };
+  const openable = (h: typeof handoffs.$inferSelect) => h.views < h.maxViews && contentAvailable(h);
   const unavailable = () => new AppError(404, 'handoff_unavailable', 'The link is not available');
 
   app.get('/handoffs/:id/meta', async (req) => {
@@ -102,8 +102,9 @@ export const registerSharingRoutes: FastifyPluginAsync<{ ctx: AppContext }> = as
     }
     if (claim && (await liveClaim(db, id, claim))) {
       const [h] = await db.select().from(handoffs).where(eq(handoffs.id, id));
-      const ciphertext = h && !h.revokedAt ? await unseal(db, h) : null;
-      if (!h || !ciphertext) throw unavailable();
+      if (!h || !contentAvailable(h)) throw unavailable();
+      const ciphertext = await unseal(db, h);
+      if (!ciphertext) throw unavailable();
       return {
         ciphertext,
         hasPassphrase: h.hasPassphrase,

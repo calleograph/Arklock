@@ -1,7 +1,13 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { generateTotpSecret, otpauthUri } from '@arklock/crypto';
+import {
+  base32Decode,
+  base32Encode,
+  generateTotpSecret,
+  otpauthUri,
+  type TotpParams,
+} from '@arklock/crypto';
 import { authKey, mfaVerifyRequest, uuid } from '@arklock/contracts';
 import type { SessionResponse } from '@arklock/contracts';
 import { audit } from '../audit.js';
@@ -12,20 +18,35 @@ import {
   checkSecondFactor,
   hasTotp,
   hasPasskey,
+  matchingTotpStep,
   mfaPolicy,
   newBackupCodes,
   sealSecret,
 } from '../auth/mfa.js';
 import { adminGate } from '../auth/adminperm.js';
+import { requireReauth } from '../auth/reauth.js';
 import { authOf, createSession, requireAuth } from '../auth/session.js';
 import type { AppContext } from '../context.js';
-import { mfaBackupCodes, mfaFactors, users, webauthnCredentials } from '../db/schema.js';
+import { mfaBackupCodes, mfaFactors, sessions, users, webauthnCredentials } from '../db/schema.js';
 import { AppError, forbidden, notFound, parse } from '../errors.js';
 import { verifyProof } from '../security.js';
 import { bundle } from './auth.js';
+import { chiefRequired } from './chief.js';
 
 const ipOf = (req: FastifyRequest) => req.ip ?? null;
 const code = z.string().min(6).max(12);
+const hardwareTotp = z.object({
+  secret: z.string().min(1).max(256),
+  algorithm: z.enum(['SHA1', 'SHA256']),
+  period: z.union([z.literal(30), z.literal(60)]),
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/),
+});
+
+const alreadyEnabled = () =>
+  new AppError(409, 'mfa_already_enabled', 'Two-factor authentication is already on');
 
 export const registerMfaRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async (app, { ctx }) => {
   const { db, config } = ctx;
@@ -39,9 +60,9 @@ export const registerMfaRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async 
       });
   }
 
-  const checkCode = async (userId: string, value: string, allowPending = false) => {
+  const checkCode = async (userId: string, value: string, enable = false) => {
     throttle(userId);
-    const kind = await checkSecondFactor(ctx, userId, value, { allowPending });
+    const kind = await checkSecondFactor(ctx, userId, value, { enable });
     if (!kind) {
       ctx.attempts.byEmail.fail(`mfa:${userId}`);
       throw new AppError(401, 'invalid_code', 'The code is invalid or already used');
@@ -99,17 +120,18 @@ export const registerMfaRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async 
   /** Начало настройки: новый секрет; пока код не подтверждён, вход его не требует. */
   app.post('/auth/mfa/setup', { preHandler: auth }, async (req) => {
     const { user } = authOf(req);
-    if (await hasTotp(ctx, user.id))
-      throw new AppError(409, 'mfa_already_enabled', 'Two-factor authentication is already on');
     const secret = generateTotpSecret();
     const sealed = sealSecret(config.APP_SECRET, user.id, secret);
-    await db
+    const saved = await db
       .insert(mfaFactors)
       .values({ userId: user.id, secretCipher: sealed })
       .onConflictDoUpdate({
         target: mfaFactors.userId,
         set: { secretCipher: sealed, enabledAt: null, lastStep: 0 },
-      });
+        setWhere: isNull(mfaFactors.enabledAt),
+      })
+      .returning({ id: mfaFactors.userId });
+    if (!saved.length) throw alreadyEnabled();
     return { secret, uri: otpauthUri('Arklock', user.email, { secret }) };
   });
 
@@ -117,13 +139,8 @@ export const registerMfaRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async 
   app.post('/auth/mfa/enable', { preHandler: auth }, async (req) => {
     const { user } = authOf(req);
     const body = parse(z.object({ code }), req.body);
-    if (await hasTotp(ctx, user.id))
-      throw new AppError(409, 'mfa_already_enabled', 'Two-factor authentication is already on');
+    if (await hasTotp(ctx, user.id)) throw alreadyEnabled();
     await checkCode(user.id, body.code, true);
-    await db
-      .update(mfaFactors)
-      .set({ enabledAt: new Date() })
-      .where(eq(mfaFactors.userId, user.id));
     const backupCodes = await issueBackupCodes(user.id);
     await audit(db, `user:${user.id}`, 'auth.mfa.enable', `user:${user.id}`);
     void notifySecurity(
@@ -203,6 +220,71 @@ export const registerMfaRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async 
     await audit(db, `user:${u.id}`, 'auth.login', `session:${s.id}`, { ip: ipOf(req), mfa: kind });
     reply.status(200);
     return { token: s.token, expiresAt: s.expiresAt.toISOString(), user: await bundle(ctx, u) };
+  });
+
+  app.post('/admin/users/:id/mfa-import', { preHandler: auth }, async (req, reply) => {
+    const { user } = authOf(req);
+    if (!user.chief) throw chiefRequired();
+    requireReauth(ctx, req);
+    const { id } = parse(z.object({ id: uuid }), req.params);
+    const body = parse(hardwareTotp, req.body);
+    const secret = body.secret.toUpperCase().replace(/[\s-]/g, '').replace(/=+$/, '');
+    const bytes = /^[A-Z2-7]+$/.test(secret) ? base32Decode(secret) : new Uint8Array();
+    if (bytes.length < 16 || bytes.length > 63 || base32Encode(bytes) !== secret)
+      throw new AppError(400, 'invalid_totp_secret', 'Enter a Base32 secret of 16 to 63 bytes');
+    const params: TotpParams = {
+      secret,
+      algorithm: body.algorithm === 'SHA256' ? 'SHA-256' : 'SHA-1',
+      period: body.period,
+    };
+    const step = await matchingTotpStep(params, body.code);
+    if (step === null) throw new AppError(401, 'invalid_code', 'The code does not match the token');
+
+    await db.transaction(async (tx) => {
+      const [target] = await tx.select().from(users).where(eq(users.id, id)).for('update');
+      if (!target) throw notFound();
+      if (target.role !== 'member') throw forbidden();
+      const now = new Date();
+      if (
+        target.disabledAt ||
+        target.pendingActivation ||
+        (target.accessUntil && target.accessUntil <= now)
+      )
+        throw new AppError(409, 'mfa_target_inactive', 'Activate the employee account first');
+      const enabled = {
+        secretCipher: sealSecret(config.APP_SECRET, id, otpauthUri('Arklock', id, params)),
+        enabledAt: now,
+        lastStep: step,
+      };
+      const saved = await tx
+        .insert(mfaFactors)
+        .values({ userId: id, ...enabled })
+        .onConflictDoUpdate({
+          target: mfaFactors.userId,
+          set: enabled,
+          setWhere: isNull(mfaFactors.enabledAt),
+        })
+        .returning({ id: mfaFactors.userId });
+      if (!saved.length) throw alreadyEnabled();
+      await tx
+        .update(sessions)
+        .set({ revokedAt: now, reloadShare: null })
+        .where(and(eq(sessions.userId, id), isNull(sessions.revokedAt)));
+      await audit(tx, `user:${user.id}`, 'admin.mfa.import', `user:${id}`);
+      await notifyUsers(tx, [id], {
+        category: 'security',
+        event: 'admin.mfa.import',
+        resourceType: 'account',
+      });
+    });
+    ctx.attempts.byEmail.reset(`mfa:${id}`);
+    void notifySecurity(
+      ctx,
+      id,
+      'Arklock: подключён аппаратный второй фактор',
+      'Администратор подключил аппаратный токен к вашей учётной записи. При следующем входе введите код с токена. Если вы не ожидали этого изменения, обратитесь к администратору.\n\nAn administrator added a hardware token to your account. Enter its code at your next sign-in. If you did not expect this change, contact your administrator.',
+    );
+    return reply.status(204).send();
   });
 
   /** Сброс второго фактора администратором (потеря устройства и резервных кодов). */

@@ -26,7 +26,14 @@ const keyRows = (id: string) =>
   db().select().from(handoffKeys).where(eq(handoffKeys.handoffId, id));
 const claim = () => randomBytes(32).toString('base64url');
 
-async function create(opts: { minutes?: number; views?: number; passphrase?: string } = {}) {
+async function create(
+  opts: {
+    minutes?: number;
+    views?: number;
+    passphrase?: string;
+    openWindowMinutes?: number;
+  } = {},
+) {
   const id = crypto.randomUUID();
   const pkg = await createHandoff(id, SECRET, opts.passphrase);
   const res = await admin.req('POST', '/handoffs', {
@@ -36,6 +43,7 @@ async function create(opts: { minutes?: number; views?: number; passphrase?: str
     hasPassphrase: !!opts.passphrase,
     expiresInMinutes: opts.minutes ?? 30,
     maxViews: opts.views ?? 1,
+    openWindowMinutes: opts.openWindowMinutes,
     kind: 'secret',
   });
   expect(res.statusCode).toBe(201);
@@ -169,6 +177,19 @@ describe('one-time secret transfer', () => {
       (await admin.req('GET', '/handoffs')).json().find((x: { id: string }) => x.id === rev.id)
         .status,
     ).toBe('revoked');
+  });
+
+  it.each([
+    { limit: 'link lifetime', expired: { expiresAt: new Date(0) } },
+    { limit: 'window after the first opening', expired: { firstOpenedAt: new Date(0) } },
+  ])('a live claim cannot resume after the $limit ends', async ({ expired }) => {
+    const h = await create({ openWindowMinutes: 1 });
+    const c = claim();
+    expect((await open(h.id, c)).statusCode).toBe(200);
+    await db().update(handoffs).set(expired).where(eq(handoffs.id, h.id));
+
+    expect((await open(h.id, c)).statusCode).toBe(404);
+    expect((await row(h.id)).ciphertext).not.toBe('');
   });
 
   it('a database copy without the server keys does not open a link (restore from backup)', async () => {

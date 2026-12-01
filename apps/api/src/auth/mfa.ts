@@ -7,11 +7,9 @@ import {
   randomBytes,
 } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
-import { parseTotpInput, totp } from '@arklock/crypto';
+import { parseTotpInput, totp, type TotpParams } from '@arklock/crypto';
 import type { AppContext } from '../context.js';
 import { mfaBackupCodes, mfaFactors, webauthnCredentials } from '../db/schema.js';
-
-const STEP_MS = 30_000;
 
 const derive = (appSecret: string, info: string): Buffer =>
   Buffer.from(hkdfSync('sha256', appSecret, 'arklock-mfa', info, 32));
@@ -59,6 +57,20 @@ export function backupHash(appSecret: string, userId: string, code: string): str
   return createHmac('sha256', derive(appSecret, 'backup-code'))
     .update(`${userId}|${normalizeBackup(code)}`)
     .digest('base64url');
+}
+
+export async function matchingTotpStep(
+  params: TotpParams,
+  code: string,
+  now = Date.now(),
+): Promise<number | null> {
+  const stepMs = (params.period ?? 30) * 1000;
+  let step: number | null = null;
+  for (let offset = -1; offset <= 1; offset++) {
+    if ((await totp(params, now + offset * stepMs)) === code)
+      step = Math.floor(now / stepMs) + offset;
+  }
+  return step;
 }
 
 /** Ожидающие второго фактора входы: токен живёт 5 минут и допускает 5 неверных кодов. */
@@ -109,24 +121,27 @@ export async function checkSecondFactor(
   ctx: AppContext,
   userId: string,
   code: string,
-  opts: { allowPending?: boolean } = {},
+  opts: { enable?: boolean } = {},
 ): Promise<'totp' | 'backup' | null> {
   const { db, config } = ctx;
   const [f] = await db.select().from(mfaFactors).where(eq(mfaFactors.userId, userId));
-  if (!f || (!f.enabledAt && !opts.allowPending)) return null;
+  if (!f || (opts.enable ? f.enabledAt : !f.enabledAt)) return null;
   const clean = code.trim();
   if (/^\d{6}$/.test(clean)) {
     const params = parseTotpInput(openSecret(config.APP_SECRET, userId, f.secretCipher));
-    const now = Date.now();
-    let step: number | null = null;
-    for (let i = -1; i <= 1; i++) {
-      if ((await totp(params, now + i * STEP_MS)) === clean) step = Math.floor(now / STEP_MS) + i;
-    }
+    const step = await matchingTotpStep(params, clean);
     if (step === null || step <= f.lastStep) return null;
     const moved = await db
       .update(mfaFactors)
-      .set({ lastStep: step })
-      .where(and(eq(mfaFactors.userId, userId), eq(mfaFactors.lastStep, f.lastStep)))
+      .set({ lastStep: step, enabledAt: opts.enable ? new Date() : undefined })
+      .where(
+        and(
+          eq(mfaFactors.userId, userId),
+          eq(mfaFactors.secretCipher, f.secretCipher),
+          eq(mfaFactors.lastStep, f.lastStep),
+          opts.enable ? isNull(mfaFactors.enabledAt) : undefined,
+        ),
+      )
       .returning({ u: mfaFactors.userId });
     return moved.length ? 'totp' : null;
   }

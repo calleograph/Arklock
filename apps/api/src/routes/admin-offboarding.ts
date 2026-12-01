@@ -248,6 +248,7 @@ export const registerOffboardingRoutes: FastifyPluginAsync<{ ctx: AppContext }> 
         department: target.department,
         phone: target.phone,
         profileSource: target.profileSource,
+        pending: target.pendingActivation,
         disabled: !!target.disabledAt,
         disabledReason: target.disabledAt ? target.disabledReason : null,
         accessUntil: target.accessUntil?.toISOString() ?? null,
