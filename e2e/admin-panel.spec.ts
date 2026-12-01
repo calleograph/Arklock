@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { previousTotpCode } from './support/totp';
 
 const DIR = path.resolve('test-results', 'admin-updater');
 const SETUP = 'e2e-setup-code-e2e-setup-code-4';
@@ -859,7 +860,7 @@ test('directory people: find an employee in the head field, add with "+", link a
     if (opts.dialog) await expect(scope).toBeVisible({ timeout: 90_000 });
     await scope.getByTestId('mfa-start').click();
     const secret = (await scope.getByTestId('mfa-secret').innerText()).trim();
-    const code = await totp(parseTotpInput(secret), Date.now() - 30_000);
+    const code = await previousTotpCode(parseTotpInput(secret));
     await scope.getByTestId('mfa-enable-code').fill(code);
     await scope.getByTestId('mfa-enable').click();
     await expect(scope.getByTestId('mfa-backup-codes').locator('li')).toHaveCount(10);

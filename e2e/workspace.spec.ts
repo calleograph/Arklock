@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { previousTotpCode } from './support/totp';
 
 const SETUP = 'e2e-setup-code-e2e-setup-code-3';
 const ADMIN = {
@@ -1317,10 +1318,7 @@ test('a chief administrator connects a 60-second hardware token and the employee
   await submit.click();
   await expect(form.getByRole('alert')).toContainText(/Код не подошёл|code did not match/);
 
-  // Use the previous step to leave the current one available for sign-in.
-  const remaining = step - (Date.now() % step);
-  if (remaining < 4_000) await new Promise((resolve) => setTimeout(resolve, remaining + 100));
-  await code.fill(await totp(params, Date.now() - step));
+  await code.fill(await previousTotpCode(params));
   await submit.click();
   await expect(page.getByTestId('profile-mfa-import-done')).toBeVisible();
   await expect(page.getByTestId(`user-mfa-${MEMBER.email}`)).toBeVisible();
@@ -1343,13 +1341,11 @@ test('two-factor sign-in: enrol, sign out, password alone is not enough, code co
 }) => {
   const { totp, parseTotpInput } = await import('../packages/crypto/dist/index.js');
   const page = adminPage;
-  await await page.getByTestId('menu-toggle').click();
+  await page.getByTestId('menu-toggle').click();
   await page.getByTestId('menu-security').click();
   await page.getByTestId('mfa-start').click();
   const secret = (await page.getByTestId('mfa-secret').innerText()).trim();
-  // предыдущий шаг времени: следующий вход использует текущий, один шаг дважды не принимается
-  const prev = await totp(parseTotpInput(secret), Date.now() - 30_000);
-  await page.getByTestId('mfa-enable-code').fill(prev);
+  await page.getByTestId('mfa-enable-code').fill(await previousTotpCode(parseTotpInput(secret)));
   await page.getByTestId('mfa-enable').click();
   await expect(page.getByTestId('mfa-backup-codes').locator('li')).toHaveCount(10);
   const backup = (
