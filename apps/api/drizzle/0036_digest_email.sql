@@ -1,0 +1,1 @@
+ALTER TABLE "notification_preferences" ADD COLUMN "digest_email" boolean DEFAULT false NOT NULL;

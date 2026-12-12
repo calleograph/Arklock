@@ -78,6 +78,25 @@ const signals = ref<
   }[]
 >([]);
 // открытые и в работе — отдельно от архива решённых и отклонённых
+async function loadMoreSignals() {
+  busy.value = true;
+  error.value = '';
+  try {
+    await loadSignals(true);
+  } catch (e) {
+    error.value = errorMessage(e, t);
+  } finally {
+    busy.value = false;
+  }
+}
+const moreSignals = ref(false);
+async function loadSignals(append = false) {
+  const offset = append ? signals.value.length : 0;
+  const page = await api<typeof signals.value>('GET', `/vaults/${id}/signals?offset=${offset}`);
+  const rows = append ? [...signals.value, ...page] : page;
+  signals.value = [...new Map(rows.map((s) => [s.id, s])).values()];
+  moreSignals.value = page.length === 1000;
+}
 const signalTab = ref<'active' | 'closed'>('active');
 const isClosed = (status: string) => status === 'resolved' || status === 'dismissed';
 // вид события: после увольнения их бывают сотни — нужен отбор
@@ -175,7 +194,7 @@ async function load(): Promise<void> {
       );
     }
     grants.value = await api('GET', `/vaults/${id}/grants`);
-    signals.value = await api('GET', `/vaults/${id}/signals`);
+    await loadSignals();
     // после перезагрузки на другой странице сейф уже выбран, но записи ещё не загружены — названия событий пустые
     if (ws.currentId !== id || !ws.entries.length) await ws.select(id);
     entryTitles.value = new Map(ws.entries.map((e) => [e.id, e.data.title]));
@@ -770,6 +789,15 @@ void decryptEntry;
         </li>
         <li v-if="!shownSignals.length" class="px-3 py-2 text-slate-500">—</li>
       </ul>
+      <button
+        v-if="moreSignals"
+        class="btn"
+        type="button"
+        :disabled="busy"
+        @click="loadMoreSignals"
+      >
+        {{ t('notifications.more') }}
+      </button>
     </div>
 
     <!-- Ключ и удаление -->

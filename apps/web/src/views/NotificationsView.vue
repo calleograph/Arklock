@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import Icon from '../components/Icon.vue';
+import IconButton from '../components/IconButton.vue';
 import InfoHint from '../components/InfoHint.vue';
 import { onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -9,6 +11,7 @@ import {
   notificationMessage,
   unreadNotifications,
   setNotificationCount,
+  refreshNotificationCount,
   type NotificationList,
   type NotificationRow,
 } from '../services/notifications';
@@ -17,6 +20,7 @@ import NotificationPreferences from '../components/NotificationPreferences.vue';
 const { t, te } = useI18n();
 const router = useRouter();
 const ws = useWorkspaceStore();
+const preferencesOpen = ref(false);
 const views = ['inbox', 'unread', 'archived'] as const;
 const view = ref<(typeof views)[number]>('inbox');
 const rows = ref<NotificationRow[]>([]);
@@ -63,8 +67,16 @@ async function change(
   busy.value = true;
   error.value = '';
   try {
-    await api('PATCH', `/notifications/${row.id}`, body);
-    await load();
+    const updated = await api<Pick<NotificationRow, 'readAt' | 'archivedAt'>>(
+      'PATCH',
+      `/notifications/${row.id}`,
+      body,
+    );
+    Object.assign(row, updated);
+    if ((view.value === 'archived') !== !!row.archivedAt || (view.value === 'unread' && row.readAt))
+      rows.value = rows.value.filter((r) => r.id !== row.id);
+    if (!rows.value.length && next.value) await load(true);
+    else await refreshNotificationCount();
   } catch (e) {
     error.value = errorMessage(e, t);
   } finally {
@@ -72,7 +84,8 @@ async function change(
   }
 }
 async function bulk(action: 'read-all' | 'archive-all'): Promise<void> {
-  if (busy.value) return;
+  if (busy.value || (action === 'archive-all' && !window.confirm(t('notifications.archiveInbox'))))
+    return;
   busy.value = true;
   error.value = '';
   try {
@@ -114,76 +127,119 @@ const vaultName = (row: NotificationRow) =>
   row.vaultId ? ws.vaults.find((v) => v.id === row.vaultId)?.name : '';
 </script>
 <template>
-  <section class="mx-auto max-w-4xl space-y-5" data-testid="notifications-page">
-    <header class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1>
-          {{ t('notifications.title') }}<InfoHint class="ml-1" :text="t('notifications.hint')" />
-        </h1>
+  <section class="space-y-4" data-testid="notifications-page">
+    <header class="flex flex-wrap items-center justify-between gap-2">
+      <h1>
+        {{ t('notifications.title') }}<InfoHint class="ml-1" :text="t('notifications.hint')" />
+      </h1>
+      <div class="flex items-center gap-2 max-sm:ml-auto">
+        <button
+          class="btn"
+          type="button"
+          :aria-expanded="preferencesOpen"
+          aria-controls="notification-settings"
+          data-testid="notification-settings"
+          @click="preferencesOpen = !preferencesOpen"
+        >
+          <Icon name="settings" /><span class="max-sm:sr-only">{{
+            t('notifications.preferences')
+          }}</span>
+        </button>
+        <IconButton icon="sync" :label="t('entryPanel.refresh')" :disabled="busy" @click="load()" />
       </div>
-      <button class="btn" type="button" :disabled="busy" @click="load()">
-        {{ t('entryPanel.refresh') }}
-      </button>
     </header>
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex flex-wrap gap-2">
+    <NotificationPreferences id="notification-settings" v-show="preferencesOpen" />
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div
+        class="flex max-w-full flex-wrap gap-1 rounded-lg bg-slate-100 p-1 text-sm dark:bg-slate-800"
+      >
         <button
           v-for="value in views"
           :key="value"
           type="button"
-          :class="view === value ? 'btn-primary' : 'btn'"
+          class="seg sm:min-h-9 max-sm:px-2"
+          :class="{ 'seg-on': view === value }"
           :aria-pressed="view === value"
           :disabled="busy"
           :data-testid="`notifications-view-${value}`"
           @click="view = value"
         >
           {{ t(`notifications.views.${value}`) }}
+          <span
+            v-if="value === 'unread' && unreadNotifications"
+            class="num ml-1 text-brand-700 max-[360px]:hidden"
+            >{{ unreadNotifications }}</span
+          >
         </button>
       </div>
-      <div class="flex flex-wrap gap-2">
+      <div v-if="view !== 'archived'" class="flex flex-wrap gap-2">
         <button
-          class="btn"
           type="button"
+          class="btn-ghost"
           :disabled="busy || !unreadNotifications"
           data-testid="notifications-read-all"
           @click="bulk('read-all')"
         >
-          {{ t('notifications.readAll') }}</button
-        ><button
-          class="btn"
+          <Icon name="check" />{{ t('notifications.readAll') }}
+        </button>
+        <button
           type="button"
-          :disabled="busy || view === 'archived' || !rows.length"
+          class="btn-ghost"
+          :disabled="busy || !rows.length"
+          data-testid="notifications-archive-all"
           @click="bulk('archive-all')"
         >
-          {{ t('notifications.archiveAll') }}
+          <Icon name="archive" />{{ t('notifications.archiveAll') }}
         </button>
       </div>
     </div>
     <p v-if="error" class="notice notice-error" role="alert">{{ error }}</p>
-    <p v-if="busy && !loaded" class="text-sm text-slate-500">{{ t('common.working') }}</p>
-    <p v-else-if="loaded && !rows.length" class="card p-5 text-sm text-slate-500">
-      {{ t('notifications.empty') }}
+    <p v-if="busy && !loaded" role="status" class="text-sm text-slate-600 dark:text-slate-300">
+      {{ t('common.loading') }}
     </p>
-    <ol class="space-y-2">
+    <p v-else-if="loaded && !rows.length" class="card p-4 text-sm">
+      {{
+        t(
+          view === 'archived'
+            ? 'notifications.emptyArchive'
+            : view === 'unread'
+              ? 'notifications.emptyUnread'
+              : 'notifications.empty',
+        )
+      }}
+    </p>
+    <ol v-if="rows.length" class="card divide-y divide-slate-200 text-sm dark:divide-slate-800">
       <li
         v-for="row in rows"
         :key="row.id"
-        class="card p-4"
-        :class="!row.readAt ? 'border-l-4 border-l-brand-500' : ''"
+        class="grid gap-2 px-4 py-3 transition-colors hover:bg-brand-50/50 md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:gap-4"
         data-testid="notification-row"
       >
-        <div class="flex flex-wrap justify-between gap-2">
-          <p class="font-medium">{{ message(row) }}</p>
-          <time :datetime="row.createdAt" class="text-xs text-slate-500">{{
-            when(row.createdAt)
-          }}</time>
+        <div class="min-w-0 space-y-1">
+          <p
+            class="[overflow-wrap:anywhere]"
+            :class="!row.readAt ? 'font-semibold' : 'font-medium'"
+          >
+            <span
+              v-if="!row.readAt"
+              class="mr-2 inline-block size-2 rounded-full bg-brand-500 align-middle"
+              aria-hidden="true"
+            />{{ message(row) }}
+          </p>
+          <div
+            class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-300"
+          >
+            <span v-if="!row.readAt" class="font-medium text-brand-700">{{
+              t('notifications.new')
+            }}</span>
+            <span class="[overflow-wrap:anywhere]"
+              >{{ t(`notifications.categories.${row.category}`)
+              }}<template v-if="vaultName(row)"> · {{ vaultName(row) }}</template></span
+            >
+            <time class="num" :datetime="row.createdAt">{{ when(row.createdAt) }}</time>
+          </div>
         </div>
-        <p class="mt-1 text-xs text-slate-500">
-          {{ t(`notifications.categories.${row.category}`)
-          }}<span v-if="vaultName(row)"> · {{ vaultName(row) }}</span
-          ><span v-if="!row.readAt"> · {{ t('notifications.new') }}</span>
-        </p>
-        <div class="mt-3 flex flex-wrap gap-2">
+        <div class="row-actions">
           <button
             v-if="row.resourceType !== 'handoff' && row.resourceType !== 'circle'"
             class="btn"
@@ -192,30 +248,27 @@ const vaultName = (row: NotificationRow) =>
             data-testid="notification-open"
             @click="open(row)"
           >
-            {{ t('notifications.open') }}</button
-          ><button
-            class="btn"
-            type="button"
+            {{ t('notifications.open') }}
+          </button>
+          <IconButton
+            :icon="row.readAt ? 'mail' : 'check'"
+            :label="t(row.readAt ? 'notifications.markUnread' : 'notifications.markRead')"
             :disabled="busy"
             data-testid="notification-read"
             @click="change(row, { read: !row.readAt })"
-          >
-            {{ t(row.readAt ? 'notifications.markUnread' : 'notifications.markRead') }}</button
-          ><button
-            class="btn"
-            type="button"
+          />
+          <IconButton
+            :icon="row.archivedAt ? 'inbox' : 'archive'"
+            :label="t(row.archivedAt ? 'notifications.restore' : 'notifications.archive')"
             :disabled="busy"
             data-testid="notification-archive"
             @click="change(row, { archived: !row.archivedAt })"
-          >
-            {{ t(row.archivedAt ? 'notifications.restore' : 'notifications.archive') }}
-          </button>
+          />
         </div>
       </li>
     </ol>
     <button v-if="next" class="btn" type="button" :disabled="busy" @click="load(true)">
       {{ t('notifications.more') }}
     </button>
-    <NotificationPreferences />
   </section>
 </template>

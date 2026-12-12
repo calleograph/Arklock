@@ -634,9 +634,46 @@ test('import (CSV), encrypted export and the security inspector', async () => {
   await expect(page.getByTestId('count-reused')).toHaveText('2');
   expect(bodies.join('')).not.toContain('Zq8!vN3');
 
+  const repeated = page.getByTestId('filter-reused');
+  await repeated.focus();
+  await repeated.press('Enter');
+  await expect(repeated).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('issues-list').locator('li')).toHaveCount(2);
+  await page.getByTestId('inspector-reset').click();
+  await expect(repeated).toHaveAttribute('aria-pressed', 'false');
+  // Никаких внешних запросов. Прежний успех не переживает неудачную повторную проверку.
+  const ranges = '**/api/v1/security/range/*';
+  await page.route(ranges, (r) =>
+    r.fulfill({ status: 200, contentType: 'text/plain', body: '0'.repeat(35) + ':0' }),
+  );
+  await page.getByTestId('btn-breach').click();
+  await expect(page.getByTestId('count-compromised')).toHaveText('0', { timeout: 15000 });
+  await page.unroute(ranges);
+  await page.route(ranges, (r) =>
+    r.fulfill({ status: 503, json: { error: { code: 'range_unavailable' } } }),
+  );
+  await page.getByTestId('btn-breach').click();
+  await expect(page.getByTestId('breach-error')).toBeVisible();
+  await expect(page.getByTestId('count-compromised')).not.toHaveText('0');
+  await page.unroute(ranges);
+  await page.route(
+    '**/api/v1/vaults/*/signals',
+    (route) => route.fulfill({ status: 409, json: { error: { code: 'stale_report' } } }),
+    { times: 1 },
+  );
+  await page.getByTestId('btn-report').click();
+  await expect(page.getByTestId('report-error')).toBeVisible();
+  await page.getByTestId('report-error').getByRole('button').click();
+  await expect(page.getByTestId('inspector-summary')).toBeVisible();
+
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/signals'));
   // отчёт администраторам: события в настройках сейфа, у события — история с риском и создателем
   await page.getByTestId('btn-report').click();
   await expect(page.getByTestId('inspector-reported')).toBeVisible();
+  const report = (await sent).postDataJSON();
+  expect(report.checkedTypes).not.toContain('compromised');
+  expect(Object.keys(report.versions).length).toBeGreaterThanOrEqual(3);
+  expect(JSON.stringify(report)).not.toMatch(/Zq8!vN3|Wi-Fi|vpn.example.com/);
   await page.getByRole('button', { name: /Назад|Back/ }).click();
   await page.getByTestId('vault-actions').click();
   await page.getByTestId('btn-vault-settings').click();
@@ -646,6 +683,41 @@ test('import (CSV), encrypted export and the security inspector', async () => {
   await expect(firstSignal.getByTestId('signal-history')).toContainText(/Создано|Created/);
   await page.getByTestId('menu-toggle').click();
   await page.getByTestId('menu-vault').click();
+});
+
+test('notification settings keep email opt-in separate and inbox actions preserve the list', async () => {
+  const page = adminPage;
+  const id = (key: string) => page.getByTestId(key);
+  await id('notification-bell').click();
+  await id('notification-settings').click();
+  const subscription = id('notification-pref-digestEmail');
+  await expect(subscription).not.toBeChecked();
+  const save = id('notification-preferences').getByRole('button', { name: /Сохранить|Save/ });
+  await expect(save).toBeDisabled();
+  await subscription.check();
+  await expect(id('notification-preferences').getByTestId('unsaved-hint')).toBeVisible();
+  await save.click();
+  await expect(id('notification-preferences').getByRole('status')).toBeVisible();
+  await id('notification-settings').click();
+  const first = id('notification-row').first();
+  await first.getByTestId('notification-read').click();
+  await expect(first.getByTestId('notification-read')).toHaveAccessibleName(
+    /Не прочитано|Mark unread/,
+  );
+  await first.getByTestId('notification-archive').click();
+  await id('notifications-view-archived').click();
+  await first.getByTestId('notification-archive').click();
+  await expect(id('notification-row')).toHaveCount(0);
+  await page.getByRole('link', { name: /^Arklock / }).click();
+  await expect(id('vault-select')).toBeVisible();
+  await id('notification-bell').click();
+  await id('notification-settings').click();
+  await expect(subscription).toBeChecked();
+  await subscription.uncheck();
+  await save.click();
+  await expect(id('notification-preferences').getByRole('status')).toBeVisible();
+  await page.getByRole('link', { name: /^Arklock / }).click();
+  await expect(id('vault-select')).toBeVisible();
 });
 
 test('transfer keeps nested folders, TOTP, extra fields and attachments across vaults', async () => {

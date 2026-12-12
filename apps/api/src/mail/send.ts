@@ -1,9 +1,10 @@
 import { and, count, eq, inArray, lt, lte, or } from 'drizzle-orm';
 import { z } from 'zod';
-import { email } from '@arklock/contracts';
+import { email, uuid } from '@arklock/contracts';
 import type { AppContext } from '../context.js';
 import { mailQueue, settings, users } from '../db/schema.js';
 import { openSetting, sealSetting } from '../secretbox.js';
+import { digestText } from '../signal-digests.js';
 import {
   allStoredSmtp,
   loadSmtpProfile,
@@ -38,7 +39,7 @@ const payloadSchema = z.object({
     .string()
     .max(300)
     .refine((s) => !/[\r\n\0]/.test(s)),
-  text: z.string().max(64 * 1024),
+  text: z.union([z.string().max(64 * 1024), z.object({ digestFor: uuid })]),
   category: mailCategory,
 });
 const purpose = (id: string) => `mail-queue:${id}`;
@@ -100,7 +101,7 @@ export async function enqueueMail(
   ctx: AppContext,
   to: string,
   subject: string,
-  text: string,
+  text: z.input<typeof payloadSchema>['text'],
   type: MailType = 'security',
   selectedProfile?: string,
   category: MailCategory = type,
@@ -127,10 +128,14 @@ export async function enqueueMail(
       const [old] = await tx
         .select({ id: mailQueue.id })
         .from(mailQueue)
-        .where(inArray(mailQueue.status, ['sent', 'failed']))
+        .where(inArray(mailQueue.status, ['sent', 'failed', 'cancelled']))
         .orderBy(mailQueue.createdAt)
         .limit(1);
-      if (!old) return null;
+      if (!old) {
+        // Отложенные сводки продолжатся с первого адресата, не поместившегося в очередь.
+        if (typeof text !== 'string') throw new SmtpError('Digest queue is full', 'limit');
+        return null;
+      }
       await tx.delete(mailQueue).where(eq(mailQueue.id, old.id));
     }
     await tx.insert(mailQueue).values({
@@ -201,9 +206,15 @@ async function deliverOne(ctx: AppContext, now: Date, onlyId?: string, signal?: 
     );
     if (!(await mailCategoryEnabled(ctx, payload.category)))
       throw new SmtpError('This mail category is disabled', 'disabled');
+    // Уведомление могло ждать в очереди. При каждой попытке проверяем адрес, подписку и доступ заново.
+    const text =
+      typeof payload.text === 'string'
+        ? payload.text
+        : await digestText(ctx.db, now, payload.text.digestFor, payload.to);
+    if (text === null) throw new SmtpError('Digest no longer applicable', 'disabled');
     const attempt = (p: StoredSmtp) =>
       toSmtpConfig(ctx, p).then((cfg) =>
-        smtpSession(cfg, { ...payload, id: claimed.id }, { signal }),
+        smtpSession(cfg, { ...payload, text, id: claimed.id }, { signal }),
       );
     used = { id: claimed.profileId, name: profile.name ?? null };
     let result;
@@ -283,7 +294,7 @@ export async function deliverQueuedMail(ctx: AppContext, now = new Date(), signa
     .where(
       and(
         lt(mailQueue.createdAt, new Date(now.getTime() - 30 * 86_400_000)),
-        inArray(mailQueue.status, ['sent', 'failed']),
+        inArray(mailQueue.status, ['sent', 'failed', 'cancelled']),
       ),
     );
   for (let i = 0; i < 5 && !signal?.aborted; i++)

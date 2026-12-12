@@ -16,6 +16,18 @@ const sinks = new WeakMap<Db, (ev: AuditSinkEvent) => void>();
 export const setAuditSink = (db: Db, fn: (ev: AuditSinkEvent) => void): void =>
   void sinks.set(db, fn);
 
+/** Журнал и уведомления меняются вместе с данными, внешние получатели узнают только о завершённой операции. */
+export async function auditedTransaction<T>(db: Db, work: (tx: Db) => Promise<T>): Promise<T> {
+  const events: AuditSinkEvent[] = [];
+  const result = await db.transaction(async (tx) => {
+    setAuditSink(tx, (event) => events.push(event));
+    return work(tx);
+  });
+  const forward = sinks.get(db);
+  if (forward) for (const event of events) forward(event);
+  return result;
+}
+
 /** Запись в Ledger. В detail допускаются только несекретные метаданные (идентификаторы, коды причин). */
 export async function audit(
   db: Db,

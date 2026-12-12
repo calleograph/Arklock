@@ -59,7 +59,7 @@ export async function api<T = unknown>(
   method: string,
   path: string,
   body?: unknown,
-  opts: { auth?: boolean; headers?: Record<string, string>; raw?: Blob } = {},
+  opts: { auth?: boolean; headers?: Record<string, string>; raw?: Blob; signal?: AbortSignal } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
   // raw — тело-файл (например, резервная копия): передаётся потоком, без JSON
@@ -71,6 +71,7 @@ export async function api<T = unknown>(
   try {
     res = await fetch(`${API_PREFIX}${path}`, {
       method,
+      signal: opts.signal,
       headers,
       body: opts.raw ?? (body === undefined ? undefined : JSON.stringify(body)),
       cache: 'no-store',

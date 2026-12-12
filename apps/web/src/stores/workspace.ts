@@ -98,6 +98,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   });
   const loading = ref(false);
   const skipped = ref(0);
+  const skippedEntries = ref(0);
   const keyLogOk = ref(true);
   /** Поиск по паролям: строка в шапке, список читает её здесь. */
   const searchQuery = ref('');
@@ -123,6 +124,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     branches.value = [];
     entries.value = [];
     trash.value = { branches: [], entries: [] };
+    skipped.value = skippedEntries.value = 0;
+    breaches.value = null;
     keyLog = [];
     personalDataRestricted.value = false;
   }
@@ -315,10 +318,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       Promise.all(t.branches.map((b) => decryptBranchRecord(vaultId, b))),
       Promise.all(t.entries.map((e) => decryptEntryRecord(vaultId, e))),
     ]);
+    const readableBranches = bs.filter((x): x is BranchItem => !!x);
+    const readableEntries = es.filter((x): x is EntryItem => !!x);
+    const missingEntries = es.length - readableEntries.length;
     return {
-      branches: bs.filter((x): x is BranchItem => !!x),
-      entries: es.filter((x): x is EntryItem => !!x),
-      skipped: bs.filter((x) => !x).length + es.filter((x) => !x).length,
+      branches: readableBranches,
+      entries: readableEntries,
+      skippedEntries: missingEntries,
+      skipped: bs.length - readableBranches.length + missingEntries,
     };
   }
 
@@ -343,6 +350,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       branches.value = live.branches;
       entries.value = live.entries;
       trash.value = { branches: bin.branches, entries: bin.entries };
+      skippedEntries.value = live.skippedEntries;
       skipped.value = live.skipped + bin.skipped;
     } finally {
       loading.value = false;
@@ -1448,6 +1456,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     trash,
     loading,
     skipped,
+    skippedEntries,
     keyLogOk,
     clear,
     loadVaults,

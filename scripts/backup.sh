@@ -13,6 +13,8 @@
 set -euo pipefail
 # shellcheck source=lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+# shellcheck source=lib/backup.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/backup.sh"
 
 KEEP=14; LABEL=""; VERIFY=""; RESTORE_TEST=""
 while [ $# -gt 0 ]; do
@@ -32,45 +34,22 @@ need_cmd gpg; need_cmd tar; need_cmd sha256sum
 [[ "$LABEL" =~ ^(-[A-Za-z0-9_.-]+)?$ ]] || die "--label: допустимы буквы, цифры, '.', '_', '-'"
 [ -r "$BACKUP_KEY_FILE" ] || die "Нет ключа резервного шифрования: $BACKUP_KEY_FILE"
 
-decrypt_to() { # decrypt_to ФАЙЛ КАТАЛОГ — расшифровывает и распаковывает копию
-  gpg --batch --quiet --pinentry-mode loopback --passphrase-file "$BACKUP_KEY_FILE" -d "$1" | tar -x -C "$2"
-}
+verify_bundle() (
+  local tmp
+  tmp="$(mktemp -d "$DATA_ROOT/tmp/verify.XXXXXX")" || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  unpack_verified "$1" "$tmp"
+)
 
-verify_bundle() { # verify_bundle ФАЙЛ — полная проверка копии; печатает версию и число миграций
-  local f="$1" tmp
-  [ -s "$f" ] || { fail "Файл копии пуст или отсутствует: $f"; return 1; }
-  if [ -f "$f.json" ]; then
-    local want got
-    want="$(sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' "$f.json")"
-    got="$(sha256sum "$f" | cut -d' ' -f1)"
-    [ -z "$want" ] || [ "$want" = "$got" ] || { fail "Контрольная сумма не совпадает (файл повреждён)"; return 1; }
-  fi
-  tmp="$(mktemp -d "$DATA_ROOT/tmp/verify.XXXXXX")"
-  chmod 700 "$tmp"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" RETURN
-  decrypt_to "$f" "$tmp" 2>/dev/null || { fail "Не удалось расшифровать копию (неверный ключ или файл повреждён)"; return 1; }
-  [ -s "$tmp/db.dump" ] && [ -s "$tmp/manifest.json" ] && [ -s "$tmp/arklock.env" ] || { fail "В копии нет обязательных частей"; return 1; }
-  dc exec -T db pg_restore -l < "$tmp/db.dump" >/dev/null 2>&1 || { fail "Дамп БД нечитаем (pg_restore -l)"; return 1; }
-  local ver mig
-  ver="$(sed -n 's/.*"appVersion": *"\([^"]*\)".*/\1/p' "$tmp/manifest.json")"
-  mig="$(sed -n 's/.*"migrations": *\([0-9]*\).*/\1/p' "$tmp/manifest.json")"
-  ok "Копия корректна: версия приложения $ver, миграций $mig"
-  return 0
-}
-
-restore_test() { # restore_test ФАЙЛ — восстановление во временную базу и сверка с манифестом копии
-  local f="$1" tmp db counts want users vaults entries keys mig
-  verify_bundle "$f" || return 1
-  tmp="$(mktemp -d "$DATA_ROOT/tmp/restore-test.XXXXXX")"
-  chmod 700 "$tmp"
+restore_test() ( # restore_test ФАЙЛ — восстановление во временную базу и сверка с манифестом копии
+  local tmp db counts users vaults entries keys mig
+  tmp="$(mktemp -d "$DATA_ROOT/tmp/restore-test.XXXXXX")" || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  unpack_verified "$1" "$tmp" || return 1
   db="arklock_restore_test_$$"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'; dc exec -T db psql -U arklock -d postgres -qc 'DROP DATABASE IF EXISTS $db WITH (FORCE)' >/dev/null 2>&1 || true" RETURN
-  decrypt_to "$f" "$tmp" 2>/dev/null || { fail "Не удалось расшифровать копию"; return 1; }
   # временные базы прерванных проверок (помощник остановлен посреди работы) занимают место — убираем их
   local old need free
-  for old in $(dc exec -T db psql -U arklock -d postgres -qtAc "select datname from pg_database where datname like 'arklock_restore_test_%'" | tr -d '\r'); do
+  for old in $(dc exec -T db psql -U arklock -d postgres -qtAc "select datname from pg_database where datname ~ '^arklock_restore_test_[0-9]+$'" | tr -d '\r'); do
     dc exec -T db psql -U arklock -d postgres -qc "DROP DATABASE IF EXISTS \"$old\" WITH (FORCE)" >/dev/null 2>&1 || true
   done
   # временная база ложится на тот же том, что и рабочая: без двойного запаса места проверка сама остановила бы запись в рабочую
@@ -81,16 +60,16 @@ restore_test() { # restore_test ФАЙЛ — восстановление во �
     || { fail "Мало места на томе базы для пробного восстановления: нужно $((${need:-0} / 1024)) МБ, свободно $((${free:-0} / 1024)) МБ"; return 1; }
   dc exec -T db psql -U arklock -d postgres -v ON_ERROR_STOP=1 -qc "CREATE DATABASE $db OWNER arklock" >/dev/null \
     || { fail "Не удалось создать временную базу для проверки"; return 1; }
+  trap 'rm -rf "$tmp"; dc exec -T db psql -U arklock -d postgres -qc "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true' EXIT
   dc exec -T db pg_restore -U arklock -d "$db" --no-owner --exit-on-error < "$tmp/db.dump" >/dev/null 2>&1 \
     || { fail "Восстановление во временную базу не удалось (pg_restore)"; return 1; }
   counts="$(dc exec -T db psql -U arklock -d "$db" -tAF' ' -c \
     'select (select count(*) from users), (select count(*) from vaults), (select count(*) from entries), (select count(*) from vault_keys), (select count(*) from drizzle.__drizzle_migrations)' | tr -d '\r')" \
     || { fail "Восстановленная база не читается"; return 1; }
   read -r users vaults entries keys mig <<< "$counts"
-  want="$(sed -n 's/.*"migrations": *\([0-9]*\).*/\1/p' "$tmp/manifest.json")"
-  [ -z "$want" ] || [ "$want" = "$mig" ] || { fail "Миграций в базе $mig, в манифесте $want"; return 1; }
+  [ "$BUNDLE_MIGRATIONS" = "$mig" ] || { fail "Миграций в базе $mig, в манифесте $BUNDLE_MIGRATIONS"; return 1; }
   ok "Пробное восстановление прошло: учётных записей $users, сейфов $vaults, записей $entries, ключей $keys, миграций $mig. Временная база удалена."
-}
+)
 
 if [ -n "$VERIFY" ]; then
   mkdir -p "$DATA_ROOT/tmp"
@@ -128,7 +107,7 @@ dc exec -T db pg_dump -U arklock -d arklock -Fc \
 cp "$ENV_FILE" "$tmp/arklock.env"
 migrations="$(dc exec -T db psql -U arklock -d arklock -tAc 'select count(*) from drizzle.__drizzle_migrations' | tr -d '[:space:]')"
 printf '{\n  "format": 1,\n  "createdAt": "%s",\n  "appVersion": "%s",\n  "commit": "%s",\n  "project": "%s",\n  "migrations": %s,\n  "dumpSha256": "%s"\n}\n' \
-  "$(date -u +%FT%TZ)" "$(app_version)" "$(git_commit)" "$COMPOSE_PROJECT_NAME" "${migrations:-0}" "$(sha256sum "$tmp/db.dump" | cut -d' ' -f1)" > "$tmp/manifest.json"
+  "$(date -u +%FT%TZ)" "$(app_version)" "$(git_commit)" "$COMPOSE_PROJECT_NAME" "${migrations:-0}" "$(sha256sum < "$tmp/db.dump" | cut -d' ' -f1)" > "$tmp/manifest.json"
 
 blob_files=0
 [ -d "$DATA_ROOT/blobs" ] && blob_files="$(find "$DATA_ROOT/blobs" -type f ! -name '*.part' | wc -l | tr -d '[:space:]')"
@@ -144,7 +123,7 @@ tar --warning=no-file-changed -C "$tmp" -cf - db.dump arklock.env manifest.json 
 mv "$OUT.part" "$OUT"
 size="$(stat -c '%s' "$OUT")"
 printf '{\n  "file": "%s",\n  "size": %s,\n  "sha256": "%s",\n  "appVersion": "%s",\n  "migrations": %s,\n  "createdAt": "%s"\n}\n' \
-  "$(basename "$OUT")" "$size" "$(sha256sum "$OUT" | cut -d' ' -f1)" "$(app_version)" "${migrations:-0}" "$(date -u +%FT%TZ)" > "$OUT.json"
+  "$(basename "$OUT")" "$size" "$(sha256sum < "$OUT" | cut -d' ' -f1)" "$(app_version)" "${migrations:-0}" "$(date -u +%FT%TZ)" > "$OUT.json"
 
 info "Проверка созданной копии…"
 verify_bundle "$OUT" || { rm -f "$OUT" "$OUT.json"; die "Созданная копия не прошла проверку и удалена"; }

@@ -253,6 +253,13 @@
       "when": 1795112709749,
       "tag": "0035_handoff_mail",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797108949846,
+      "tag": "0036_digest_email",
+      "breakpoints": true
     }
   ]
 }

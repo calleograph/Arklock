@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, ref, onScopeDispose, watch } from 'vue';
 import { api } from './api';
 import { checkBreaches, entriesSnapshot, inspect, type Issue, type IssueType } from './inspector';
 import { policyFrom } from './policy';
@@ -14,11 +14,7 @@ export function useVaultIssues() {
     () => (policyFailed.value = true),
   );
   const active = computed(() => ws.entries.filter((e) => !e.data.archived));
-  // результат проверки утечек годится, пока набор записей сейфа тот же
-  const breached = computed(() => {
-    const b = ws.breaches;
-    return b && b.snapshot === entriesSnapshot(ws.currentId, ws.entries) ? b.found : null;
-  });
+  const { breached, progress, runBreachCheck } = useBreachCheck();
   const issues = computed<Issue[]>(() => {
     const ids = new Set(active.value.map((e) => e.id));
     return [
@@ -33,20 +29,40 @@ export function useVaultIssues() {
   });
   const idsOf = (type: IssueType) =>
     new Set(issues.value.filter((i) => i.type === type).map((i) => i.entryId));
+  return { policy, policyFailed, active, issues, idsOf, breached, progress, runBreachCheck };
+}
+
+/** Один жизненный цикл проверки в обзоре и инспекторе. При блокировке и уходе со страницы останавливаем запросы. */
+export function useBreachCheck() {
+  const ws = useWorkspaceStore();
+  const snapshot = computed(() => entriesSnapshot(ws.currentId, ws.entries));
+  const breached = computed(() =>
+    ws.breaches?.snapshot === snapshot.value ? ws.breaches.found : null,
+  );
   const progress = ref<{ done: number; total: number } | null>(null);
+  let request: AbortController | undefined;
+  const cancel = () => request?.abort();
+  onScopeDispose(cancel);
+  watch(snapshot, cancel);
   async function runBreachCheck(): Promise<void> {
-    const snapshot = entriesSnapshot(ws.currentId, ws.entries);
-    progress.value = { done: 0, total: 0 };
+    if (progress.value) return;
+    const start = snapshot.value;
+    request = new AbortController();
+    const { signal } = request;
+    ws.breaches = null;
     try {
       const found = await checkBreaches(
         ws.entries,
         (done, total) => (progress.value = { done, total }),
+        signal,
       );
-      // за время проверки записи могли измениться — тогда итог относится к прежнему набору и не сохраняется
-      if (snapshot === entriesSnapshot(ws.currentId, ws.entries)) ws.breaches = { snapshot, found };
+      if (!signal.aborted && start === snapshot.value) ws.breaches = { snapshot: start, found };
+    } catch (e) {
+      if (!signal.aborted) throw e;
     } finally {
       progress.value = null;
+      request = undefined;
     }
   }
-  return { policy, policyFailed, active, issues, idsOf, breached, progress, runBreachCheck };
+  return { breached, progress, runBreachCheck, cancel };
 }

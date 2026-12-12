@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import {
@@ -10,7 +10,8 @@ import {
   uuid,
 } from '@arklock/contracts';
 import { requireVault } from '../access.js';
-import { audit } from '../audit.js';
+import { audit, auditedTransaction } from '../audit.js';
+import { lockVaultForWrite } from '../vault-mutation.js';
 import { enforceDenyRules } from '../automation.js';
 import { authOf, requireAuth } from '../auth/session.js';
 import type { AppContext } from '../context.js';
@@ -325,78 +326,95 @@ export const registerSharingRoutes: FastifyPluginAsync<{ ctx: AppContext }> = as
     const { user } = authOf(req);
     const { vaultId } = parse(z.object({ vaultId: uuid }), req.params);
     const body = parse(signalsPost, req.body);
-    const access = await requireVault(db, vaultId, user.id);
-    if (!access.isMember || !access.allows('vault.signals')) throw forbidden();
-    const mine = await db
-      .select({ id: entries.id, branchId: entries.branchId })
-      .from(entries)
-      .where(and(eq(entries.vaultId, vaultId), isNull(entries.deletedAt)));
-    const allowed = new Set(mine.filter((e) => access.entry(e.id, e.branchId)).map((e) => e.id));
-    const items = body.items.filter((i) => allowed.has(i.entryId));
-    const now = new Date();
-    let created = 0;
-    for (const i of items) {
-      const res = await db
-        .insert(signals)
-        .values({
-          id: crypto.randomUUID(),
-          vaultId,
-          entryId: i.entryId,
-          type: i.type,
-          reportedBy: user.id,
+    return auditedTransaction(db, async (tx) => {
+      await lockVaultForWrite(tx, vaultId);
+      const access = await requireVault(tx, vaultId, user.id);
+      if (!access.isMember || !access.allows('vault.signals')) throw forbidden();
+      const live = await tx
+        .select({ id: entries.id, branchId: entries.branchId, version: entries.version })
+        .from(entries)
+        .where(and(eq(entries.vaultId, vaultId), isNull(entries.deletedAt)));
+      const allowed = live.filter((e) => access.entry(e.id, e.branchId));
+      const { versions } = body;
+      if (
+        versions &&
+        (Object.keys(versions).length !== allowed.length ||
+          allowed.some((e) => versions[e.id] !== e.version))
+      )
+        throw new AppError(409, 'stale_report', 'Reload the vault before reporting');
+
+      const ids = new Set(allowed.map((e) => e.id));
+      const items = body.items.filter((i) => ids.has(i.entryId));
+      const now = new Date();
+      const actor = `user:${user.id}`;
+      const created = items.length
+        ? await tx
+            .insert(signals)
+            .values(
+              items.map(({ entryId, type }) => ({
+                id: crypto.randomUUID(),
+                vaultId,
+                entryId,
+                type,
+                reportedBy: user.id,
+              })),
+            )
+            .onConflictDoNothing()
+            .returning({ id: signals.id })
+        : [];
+      for (const r of created)
+        await audit(tx, actor, 'signal.create', `signal:${r.id}`, { vault: vaultId });
+
+      // Повтор может быть в недоступной записи. Снять такой сигнал можно лишь после полной проверки.
+      const complete = ids.size === live.length;
+      const checked = new Set<string>(body.checkedTypes);
+      if (!complete) checked.delete('reused');
+      const keep = new Set(items.map((i) => `${i.entryId}:${i.type}`));
+      const existing = await tx
+        .select({
+          id: signals.id,
+          entryId: signals.entryId,
+          type: signals.type,
+          status: signals.status,
         })
-        .onConflictDoNothing()
-        .returning({ id: signals.id });
-      created += res.length;
-      if (res.length) {
-        await audit(db, `user:${user.id}`, 'signal.create', `signal:${res[0]!.id}`, {
-          vault: vaultId,
-        });
-        continue;
-      }
-      // проблема вернулась: решённое событие открывается снова, проигнорированное остаётся решением человека
-      const reopened = await db
-        .update(signals)
-        .set({ status: 'open', assignedTo: null, updatedAt: now })
+        .from(signals)
         .where(
           and(
-            eq(signals.entryId, i.entryId),
-            eq(signals.type, i.type),
-            eq(signals.status, 'resolved'),
+            eq(signals.vaultId, vaultId),
+            ne(signals.type, 'rotate'),
+            ne(signals.status, 'dismissed'),
           ),
-        )
-        .returning({ id: signals.id });
-      for (const r of reopened)
-        await audit(db, `user:${user.id}`, 'signal.reopen', `signal:${r.id}`, { vault: vaultId });
-    }
-    // Проблемы, которых при полной проверке больше нет, закрываются как устранённые.
-    const keep = new Set(items.map((i) => `${i.entryId}:${i.type}`));
-    const open = await db
-      .select()
-      .from(signals)
-      .where(
-        and(
-          eq(signals.vaultId, vaultId),
-          inArray(signals.type, body.checkedTypes.length ? body.checkedTypes : ['weak']),
-          or(eq(signals.status, 'open'), eq(signals.status, 'in_progress')),
-        ),
-      );
-    const gone = open
-      .filter((s) => allowed.has(s.entryId) && !keep.has(`${s.entryId}:${s.type}`))
-      .map((s) => s.id);
-    if (gone.length) {
-      await db
-        .update(signals)
-        .set({ status: 'resolved', updatedAt: now })
-        .where(inArray(signals.id, gone));
-      for (const g of gone)
-        await audit(db, `user:${user.id}`, 'signal.resolve', `signal:${g}`, {
-          vault: vaultId,
-          auto: true,
-        });
-    }
-    await db.update(vaults).set({ signalsReportedAt: now }).where(eq(vaults.id, vaultId));
-    return { created, resolved: gone.length };
+        );
+      const reopen: string[] = [];
+      const gone: string[] = [];
+      for (const s of existing) {
+        if (!ids.has(s.entryId)) continue;
+        if (keep.has(`${s.entryId}:${s.type}`)) {
+          if (s.status === 'resolved') reopen.push(s.id);
+        } else if (checked.has(s.type) && s.status !== 'resolved') gone.push(s.id);
+      }
+      if (reopen.length) {
+        const reopened = await tx
+          .update(signals)
+          .set({ status: 'open', assignedTo: null, updatedAt: now })
+          .where(and(inArray(signals.id, reopen), eq(signals.status, 'resolved')))
+          .returning({ id: signals.id });
+        for (const r of reopened)
+          await audit(tx, actor, 'signal.reopen', `signal:${r.id}`, { vault: vaultId });
+      }
+      const resolved = gone.length
+        ? await tx
+            .update(signals)
+            .set({ status: 'resolved', updatedAt: now })
+            .where(and(inArray(signals.id, gone), inArray(signals.status, ['open', 'in_progress'])))
+            .returning({ id: signals.id })
+        : [];
+      for (const r of resolved)
+        await audit(tx, actor, 'signal.resolve', `signal:${r.id}`, { vault: vaultId, auto: true });
+      if (complete && checked.size)
+        await tx.update(vaults).set({ signalsReportedAt: now }).where(eq(vaults.id, vaultId));
+      return { created: created.length, resolved: resolved.length };
+    });
   });
 
   app.get('/vaults/:vaultId/signals', { preHandler: auth }, async (req) => {
@@ -404,24 +422,27 @@ export const registerSharingRoutes: FastifyPluginAsync<{ ctx: AppContext }> = as
     const { vaultId } = parse(z.object({ vaultId: uuid }), req.params);
     const access = await requireVault(db, vaultId, user.id);
     if (!access.isAdmin) throw forbidden();
-    const rows = await db
-      .select()
-      .from(signals)
-      .where(eq(signals.vaultId, vaultId))
-      // сначала открытые и в работе (статусы по алфавиту ставили «отклонено» выше «открыто»), затем закрытые — свежие сверху
-      .orderBy(
-        sql`case when ${signals.status} in ('open', 'in_progress') then 0 else 1 end`,
-        desc(signals.updatedAt),
-      )
-      .limit(1000);
+    const { offset } = parse(
+      z.object({ offset: z.coerce.number().int().min(0).max(1_000_000).default(0) }),
+      req.query,
+    );
     const objects = await db
       .select({ id: entries.id, branchId: entries.branchId })
       .from(entries)
-      .where(eq(entries.vaultId, vaultId));
-    const allowed = new Set(
-      objects.filter((entry) => access.entry(entry.id, entry.branchId)).map((entry) => entry.id),
-    );
-    const visible = rows.filter((row) => allowed.has(row.entryId));
+      .where(and(eq(entries.vaultId, vaultId), isNull(entries.deletedAt)));
+    const allowed = objects.filter((e) => access.entry(e.id, e.branchId)).map((e) => e.id);
+    // Права проверяются до ограничения выдачи, иначе первая тысяча скрытых событий вытеснит доступные.
+    const visible = await db
+      .select()
+      .from(signals)
+      .where(and(eq(signals.vaultId, vaultId), inArray(signals.entryId, allowed)))
+      .orderBy(
+        sql`case when ${signals.status} in ('open', 'in_progress') then 0 else 1 end`,
+        desc(signals.updatedAt),
+        desc(signals.id),
+      )
+      .limit(1000)
+      .offset(offset);
     const assignees = visible
       .flatMap((r) => [r.assignedTo, r.causeUserId])
       .filter((x): x is string => !!x);
@@ -466,7 +487,9 @@ export const registerSharingRoutes: FastifyPluginAsync<{ ctx: AppContext }> = as
     const [entry] = await db
       .select({ branchId: entries.branchId })
       .from(entries)
-      .where(and(eq(entries.id, s.entryId), eq(entries.vaultId, vaultId)));
+      .where(
+        and(eq(entries.id, s.entryId), eq(entries.vaultId, vaultId), isNull(entries.deletedAt)),
+      );
     if (!entry || !access.entry(s.entryId, entry.branchId)) throw notFound();
     if (body.assignedTo) {
       const target = await requireVault(db, vaultId, body.assignedTo).catch(() => null);
@@ -499,7 +522,14 @@ export const registerSharingRoutes: FastifyPluginAsync<{ ctx: AppContext }> = as
     const [s] = await db
       .select({ entryId: signals.entryId, branchId: entries.branchId })
       .from(signals)
-      .innerJoin(entries, eq(entries.id, signals.entryId))
+      .innerJoin(
+        entries,
+        and(
+          eq(entries.id, signals.entryId),
+          eq(entries.vaultId, vaultId),
+          isNull(entries.deletedAt),
+        ),
+      )
       .where(and(eq(signals.id, signalId), eq(signals.vaultId, vaultId)));
     if (!s || !access.entry(s.entryId, s.branchId)) throw notFound();
     const rows = await db

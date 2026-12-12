@@ -891,6 +891,7 @@ export const notificationPreferences = pgTable('notification_preferences', {
   security: boolean('security').notNull().default(true),
   sharing: boolean('sharing').notNull().default(true),
   system: boolean('system').notNull().default(true),
+  digestEmail: boolean('digest_email').notNull().default(false),
 });
 
 export const spaceMembers = pgTable(

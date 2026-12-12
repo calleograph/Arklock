@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppContext } from '../context.js';
 import { settings } from '../db/schema.js';
@@ -114,7 +114,10 @@ export function previewTemplate(type: MailType, template: z.infer<typeof templat
   return { id: type, ...sample, html: `<pre>${escapeHtml(sample.text)}</pre>` };
 }
 export async function mailNotificationPreferences(ctx: AppContext) {
-  const rows = await ctx.db.select().from(settings);
+  const rows = await ctx.db
+    .select()
+    .from(settings)
+    .where(inArray(settings.key, [MAIL_NOTIFICATIONS_KEY, 'notifications.security']));
   const parsed = notificationWrite
     .partial()
     .safeParse(rows.find((row) => row.key === MAIL_NOTIFICATIONS_KEY)?.value);

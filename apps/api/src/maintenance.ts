@@ -1,23 +1,23 @@
 import { grantAllPendingKeys, logGrantFailure } from './managed-keys.js';
-import { eq, lt, or, and, inArray, isNotNull, sql } from 'drizzle-orm';
+import { eq, lt, or, and, isNotNull, sql } from 'drizzle-orm';
 import { MAX_EVENTS } from './shield/events.js';
 import type { BlobStore } from './blobs.js';
 import type { Db } from './db/connect.js';
 import { audit } from './audit.js';
 import { expireAccounts } from './account-expiry.js';
 import { rotateExpiredAccess } from './rotate-signals.js';
-import { loadAccess } from './access.js';
+import type { AppContext } from './context.js';
+import { enqueueMail } from './mail/send.js';
+import { SmtpError } from './mail/smtp.js';
+import { signalDigests } from './signal-digests.js';
 import {
   captchaUsed,
-  entries,
   handoffs,
   ledger,
   securityBlocks,
   securityEvents,
   sessions,
   settings,
-  signals,
-  vaultMembers,
 } from './db/schema.js';
 import { sweepHandoffs } from './handoff-store.js';
 import { notifyUsers } from './notifications.js';
@@ -29,11 +29,12 @@ export async function runMaintenance(
   db: Db,
   now = new Date(),
   blobs?: BlobStore,
-  /** Ключ установки: нужен, чтобы в режиме «простой вход» выдать ключи сейфов, пока никого нет онлайн. */
-  appSecret?: string,
+  /** В процессе сервера доступны ключ установки для простого входа и очередь писем. */
+  ctx?: AppContext,
 ) {
   const expired = (await expireAccounts(db, now)).length;
-  if (appSecret) await grantAllPendingKeys({ db, appSecret }).catch(logGrantFailure);
+  if (ctx)
+    await grantAllPendingKeys({ db, appSecret: ctx.config.APP_SECRET }).catch(logGrantFailure);
   const [ret] = await db.select().from(settings).where(eq(settings.key, 'trash.retentionDays'));
   const days = typeof ret?.value === 'number' ? ret.value : 30;
   const trash = await purgeExpiredTrash(db, days, now, blobs);
@@ -63,9 +64,9 @@ export async function runMaintenance(
     files,
     journal: await pruneLedger(db, now),
     securityEvents: shieldRetention,
-    digest: await signalsDigest(db, now),
     expired,
     lapsed: await rotateExpiredAccess(db, now),
+    digest: await db.transaction((tx) => signalsDigest(tx, now, ctx)),
   };
 }
 
@@ -122,56 +123,57 @@ async function pruneLedger(db: Db, now: Date): Promise<number> {
 
 const DIGEST_EVERY_MS = 7 * 86_400_000;
 
-/**
- * Еженедельный отчёт о здоровье паролей: администраторам сейфа — число открытых событий безопасности
- * и сколько из них высокого риска. Считаются только записи, которые получатель видит (как в списке событий);
- * паролей сервер не знает — отчёт строится из событий, о которых сообщили браузеры и увольнения.
- * Возвращает число отправленных уведомлений.
- */
-async function signalsDigest(db: Db, now: Date): Promise<number> {
-  const [row] = await db.select().from(settings).where(eq(settings.key, 'signals.digestAt'));
+// Уведомления, очередь и отметка недели фиксируются вместе. После сбоя проход можно повторить.
+async function signalsDigest(db: Db, now: Date, ctx?: AppContext): Promise<number> {
+  await db.execute(sql`select pg_advisory_xact_lock(hashtext('arklock.signals.digest'))`);
+  const key = 'signals.digestAt';
+  const pending = 'signals.digestMailFrom';
+  const [row] = await db.select().from(settings).where(eq(settings.key, key));
   const last = typeof row?.value === 'string' ? Date.parse(row.value) : 0;
-  if (now.getTime() - last < DIGEST_EVERY_MS) return 0;
-  await db
-    .insert(settings)
-    .values({ key: 'signals.digestAt', value: now.toISOString() })
-    .onConflictDoUpdate({ target: settings.key, set: { value: now.toISOString() } });
-  const open = await db
-    .select({
-      vaultId: signals.vaultId,
-      entryId: signals.entryId,
-      branchId: entries.branchId,
-      type: signals.type,
-    })
-    .from(signals)
-    .innerJoin(entries, eq(entries.id, signals.entryId))
-    .where(inArray(signals.status, ['open', 'in_progress']));
+  const [resume] = await db.select().from(settings).where(eq(settings.key, pending));
+  const from = typeof resume?.value === 'string' ? resume.value : '';
+  const due = !Number.isFinite(last) || now.getTime() - last >= DIGEST_EVERY_MS;
+  if (!from && !due) return 0;
   let sent = 0;
-  for (const vaultId of new Set(open.map((r) => r.vaultId))) {
-    const rows = open.filter((r) => r.vaultId === vaultId);
-    const admins = await db
-      .select({ userId: vaultMembers.userId })
-      .from(vaultMembers)
-      .where(
-        and(
-          eq(vaultMembers.vaultId, vaultId),
-          or(eq(vaultMembers.role, 'owner'), eq(vaultMembers.role, 'admin')),
-        ),
-      );
-    for (const { userId } of admins) {
-      const acc = await loadAccess(db, vaultId, userId);
-      const seen = rows.filter((r) => acc.entry(r.entryId, r.branchId));
-      if (!acc.isAdmin || !seen.length) continue;
-      const high = seen.filter((r) => r.type === 'compromised' || r.type === 'rotate').length;
-      const ok = await notifyUsers(db, [userId], {
-        category: 'security',
-        event: 'signals.digest',
-        vaultId,
-        resourceType: 'signals',
-        resourceId: null,
-        detail: { open: String(seen.length), high: String(high) },
-      });
-      if (ok) sent++;
+  const recipients = new Map<string, string>();
+  for (const digest of await signalDigests(db, now)) {
+    if (digest.byMail && digest.userId >= from) recipients.set(digest.userId, digest.email);
+    if (!due || digest.inbox === false) continue;
+    const ok = await notifyUsers(db, [digest.userId], {
+      category: 'security',
+      event: 'signals.digest',
+      vaultId: digest.vaultId,
+      resourceType: 'signals',
+      resourceId: null,
+      detail: { open: String(digest.open), high: String(digest.high) },
+    });
+    if (!ok) throw new Error('Could not persist weekly digest');
+    sent++;
+  }
+  if (due) {
+    const value = now.toISOString();
+    await db
+      .insert(settings)
+      .values({ key, value })
+      .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: now } });
+  }
+  if (ctx) {
+    // Уведомления уже сформированы. Даже при числе подписчиков больше размера очереди письма
+    // продолжаются со следующего адресата, без повторной рассылки первой части.
+    if (from) await db.delete(settings).where(eq(settings.key, pending));
+    for (const digestFor of [...recipients.keys()].sort()) {
+      try {
+        await enqueueMail(
+          { ...ctx, db },
+          recipients.get(digestFor)!,
+          'Arklock — еженедельная сводка / Weekly summary',
+          { digestFor },
+        );
+      } catch (e) {
+        if (!(e instanceof SmtpError) || e.code !== 'limit') throw e;
+        await db.insert(settings).values({ key: pending, value: digestFor });
+        break;
+      }
     }
   }
   return sent;

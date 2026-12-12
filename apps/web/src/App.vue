@@ -131,12 +131,8 @@ const initial = () =>
       class="sticky top-0 z-30 border-b border-slate-200 backdrop-blur dark:border-slate-800"
       style="background: var(--header-bg)"
     >
-      <div class="mx-auto flex max-w-screen-2xl items-center gap-3 px-3 py-2 sm:px-5">
-        <RouterLink
-          to="/"
-          class="flex min-h-11 min-w-11 shrink-0 items-center gap-2"
-          aria-label="Arklock"
-        >
+      <div class="mx-auto flex max-w-screen-2xl items-center gap-1 px-3 py-2 sm:gap-3 sm:px-5">
+        <RouterLink to="/" class="flex min-h-11 min-w-11 shrink-0 items-center gap-2">
           <span
             class="flex size-8 items-center justify-center rounded-lg bg-brand-500 shadow-xs"
             style="color: var(--on-brand)"
@@ -155,18 +151,17 @@ const initial = () =>
               <path d="M8 11V8a4 4 0 0 1 8 0v3" />
             </svg>
           </span>
-          <span class="hidden leading-tight md:block">
+          <span class="sr-only md:not-sr-only md:leading-tight">
             <span class="block text-base font-semibold tracking-tight">{{ t('app.name') }}</span>
             <span class="block text-xs text-slate-500">{{ t('app.tagline') }}</span>
           </span>
         </RouterLink>
 
         <!-- Поиск по паролям: единственное, что нужно в шапке каждый раз -->
-        <label
+        <div
           v-if="auth.isSignedIn && auth.unlocked"
-          class="relative mx-auto flex min-w-0 flex-1 items-center md:max-w-xl"
+          class="vault-search relative mx-auto flex min-w-0 flex-1 items-center md:max-w-xl"
         >
-          <span class="sr-only">{{ t('vault.search') }}</span>
           <Icon name="search" class="pointer-events-none absolute left-3 size-4 text-slate-400" />
           <input
             v-model="ws.searchQuery"
@@ -176,13 +171,16 @@ const initial = () =>
             class="input w-full !pl-9"
             data-testid="search"
             @input="onSearch"
-            @keydown.esc.prevent="ws.searchQuery = ''"
+            @keydown.esc.prevent="
+              ws.searchQuery = '';
+              if (narrow) ($event.target as HTMLInputElement).blur();
+            "
           />
           <GlobalSearchResults />
-        </label>
+        </div>
         <div v-else class="flex-1" />
 
-        <div class="flex shrink-0 items-center gap-2 text-sm">
+        <div class="flex shrink-0 items-center gap-1 text-sm sm:gap-2">
           <div
             class="flex overflow-hidden rounded-lg border border-slate-300 dark:border-slate-700"
             :class="auth.isSignedIn && auth.unlocked ? 'max-sm:hidden' : ''"

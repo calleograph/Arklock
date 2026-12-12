@@ -108,6 +108,21 @@ test('every main screen fits a phone without sideways scrolling', async ({ page 
   await expect(page.getByTestId('view-title')).toBeVisible();
   await noHorizontalScroll(page, 'просмотр записи');
 
+  // В шапке мобильного приложения должны помещаться и запрос, и список результатов.
+  const search = page.getByTestId('search');
+  const results = page.getByTestId('global-search-results');
+  const restingWidth = (await search.boundingBox())!.width;
+  await search.fill('длинное');
+  await expect(page.getByTestId('global-search-result').first()).toBeVisible();
+  expect((await search.boundingBox())!.width).toBeGreaterThan(restingWidth);
+  expect((await results.boundingBox())!.width).toBeGreaterThan(350);
+  await expect(results).toHaveCSS('background-color', /^rgb\(/);
+  await noHorizontalScroll(page, 'результаты поиска');
+  await search.press('Escape');
+  await expect(results).toBeHidden();
+  await expect(search).not.toBeFocused();
+  await expect(search).toHaveValue('');
+
   // долгое нажатие на строку открывает меню записи; отпускание пальца не открывает карточку
   await page.getByTestId('mobile-view-list').click();
   const row = page.getByTestId('entry-row').first();

@@ -268,6 +268,8 @@ export const handoffClaim = z.object({
 });
 
 export const signalsPost = z.object({
+  /** Версии всех прочитанных записей. Старые клиенты отправляют только items и checkedTypes. */
+  versions: z.record(uuid, z.number().int().positive()).optional(),
   items: z
     .array(
       z.object({

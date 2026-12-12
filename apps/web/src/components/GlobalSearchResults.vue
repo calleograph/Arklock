@@ -41,12 +41,12 @@ function open(entry: { id: string; vaultId: string }): void {
 <template>
   <section
     v-if="ws.searchQuery.trim().length >= 2"
-    class="card absolute left-0 right-0 top-full z-40 mt-2 max-h-[65vh] overflow-y-auto p-2 text-sm shadow-lg"
+    class="search-results card absolute left-0 right-0 top-full z-40 mt-2 max-h-[65vh] overflow-y-auto p-2 text-sm shadow-lg"
     :aria-label="t('corporate.globalSearch')"
     data-testid="global-search-results"
   >
     <p class="px-2 py-1 text-xs text-slate-500">{{ t('corporate.globalSearch') }}</p>
-    <p v-if="busy" class="p-2 text-slate-500" role="status">{{ t('common.working') }}</p>
+    <p v-if="busy" class="p-2 text-slate-500" role="status">{{ t('common.loading') }}</p>
     <template v-if="result">
       <p
         v-if="result.unavailable"
@@ -66,8 +66,8 @@ function open(entry: { id: string; vaultId: string }): void {
           >
             <span class="block truncate font-medium">{{ entry.title }}</span>
             <span class="block truncate text-xs text-slate-500"
-              >{{ entry.vaultName }}<span v-if="entry.path"> / {{ entry.path }}</span> ·
-              {{ entry.username }}</span
+              >{{ entry.vaultName }}<span v-if="entry.path"> / {{ entry.path }}</span
+              ><span v-if="entry.username"> · {{ entry.username }}</span></span
             >
           </button>
         </li>

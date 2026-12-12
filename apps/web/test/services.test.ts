@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { sha1Hex } from '@arklock/crypto';
 import { checkPolicy, policyFrom } from '../src/services/policy';
-import { inspect } from '../src/services/inspector';
+import { checkBreaches, inspect } from '../src/services/inspector';
 import {
   decryptExport,
   detectFormat,
@@ -57,6 +58,44 @@ describe('password policy', () => {
 
 describe('security inspector', () => {
   const now = new Date('2026-10-12T00:00:00Z');
+
+  it('checks one range for duplicate passwords, skips notes and stops after cancellation', async () => {
+    const password = 'example-password';
+    const hash = await sha1Hex(password);
+    const list = [
+      item('a', { password }),
+      item('b', { password }),
+      item('note', { kind: 'note', password: 'note' }),
+    ];
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(hash.slice(5) + ':42'));
+    const progress = vi.fn();
+    try {
+      expect(await checkBreaches(list, progress)).toEqual(
+        new Map([
+          ['a', 42],
+          ['b', 42],
+        ]),
+      );
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request.mock.calls[0]![0]).toBe('/api/v1/security/range/' + hash.slice(0, 5));
+      expect(progress).toHaveBeenLastCalledWith(2, 2);
+      const controller = new AbortController();
+      await expect(
+        checkBreaches(
+          [...list, item('other', { password: 'other' })],
+          (done) => {
+            if (done) controller.abort();
+          },
+          controller.signal,
+        ),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      request.mockRestore();
+    }
+  });
 
   it('finds weak, reused, old and expired items and ignores notes', () => {
     const list = [
@@ -361,6 +400,8 @@ describe('здоровье паролей', () => {
       total: 3,
       percent: 66,
     });
+    const many = Array.from({ length: 201 }, (_, i) => item(String(i), { password: 'sample' }));
+    expect(passwordHealth(many, [{ entryId: '42', type: 'weak' }]).percent).toBe(99);
     expect(passwordHealth(list, [])).toMatchObject({ ok: 3, percent: 100 });
     expect(passwordHealth([], [])).toEqual({ ok: 0, total: 0, percent: 100 });
   });

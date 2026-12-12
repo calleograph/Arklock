@@ -28,9 +28,17 @@ export default {
     restore: 'Unarchive',
     unavailable:
       'The object was deleted or your access changed. This notification remains in your history.',
-    preferences: 'Notification categories',
+    preferences: 'Notification settings',
     preferencesHint:
-      'These preferences apply to new notifications inside Arklock. Existing notifications remain. The organization configures email notices separately.',
+      'Categories apply to new notifications in Arklock. The email subscription is independent.',
+    inApp: 'In Arklock',
+    byEmail: 'By email',
+    digestEmail: 'Weekly password health summary',
+    digestHint:
+      'Vault administrators receive one email with the number of open and high-risk events if there are any open events. Your organization must enable security emails.',
+    emptyArchive: 'Your archive is empty',
+    emptyUnread: 'All notifications have been read',
+    archiveInbox: 'All inbox notifications, including read items, will be archived. Continue?',
     saved: 'Notification preferences saved',
     events: {
       admin_mfa_reset: 'An administrator reset your second factor. Set it up again in Security',
@@ -1350,9 +1358,31 @@ export default {
     keysIssued: 'Keys issued: {n}',
   },
   inspector: {
+    short: {
+      weak: 'Weak',
+      reused: 'Reused',
+      old: 'Old',
+      expired: 'Expired',
+      compromised: 'Breaches',
+      policy: 'Policy',
+    },
+    partial:
+      'Unable to read {n} entries. Showing partial results. Refresh before sending a report.',
     title: 'Security inspector',
+    scope:
+      'Includes all entries you can read, including archived items. The report covers all categories except the local policy check. Filters apply only to this list.',
     privacy:
-      'Analysis runs in your browser. Passwords and their hashes are not sent; breach checks send only the first 5 characters of the hash.',
+      'Analysis runs in your browser. The breach check sends only the first five characters of each password hash to the service.',
+    healthy: '{ok} of {total} without issues',
+    noPasswords: 'No entries with a password',
+    checked: 'Breach check complete',
+    filter: 'Filter entries by issue',
+    reset: 'Clear filter',
+    locked: 'Open a vault you can access to run a check.',
+    stale: 'Entries or permissions changed. Refresh and review the results before sending.',
+    tooMany: 'The report exceeds 2,000 events. Resolve some issues and run the check again.',
+    custom:
+      'The list uses {age} days. The report uses your organization’s setting ({days} days). Zero disables the age limit.',
     score: 'Password health',
     maxAge: 'Maximum password age, days',
     analyze: 'Analyze',

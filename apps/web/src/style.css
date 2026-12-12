@@ -1162,6 +1162,41 @@ h2 {
   }
 }
 
+/* Под раскрытым списком может быть текст другой панели. */
+.vault-search .search-results.card {
+  background: var(--dialog-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/*
+ * Результаты поиска на телефоне занимают ширину шапки. При фокусе поле
+ * расширяется поверх соседних кнопок, сохраняя место для блокировки и меню.
+ */
+@media (max-width: 639px) {
+  .vault-search:focus-within {
+    position: absolute;
+    z-index: 1;
+    left: 12px;
+    right: 108px;
+  }
+  .vault-search + div {
+    margin-left: auto;
+  }
+  a:has(+ .vault-search:focus-within),
+  .vault-search:focus-within + div > a {
+    visibility: hidden;
+  }
+  .vault-search .search-results {
+    position: fixed;
+    inset: 100% 12px auto;
+    margin-top: 4px;
+  }
+}
+:root.dark .seg:not(.seg-on) {
+  color: var(--color-slate-200);
+}
+
 /*
  * Шапка и ссылки справки на телефоне, планшете и любом сенсорном экране: цели нажатия не меньше 44 px
  * (поиск, кнопки шапки, язык). На компьютере с мышью остаётся общая высота элементов (36 px).

@@ -3,7 +3,6 @@ import { autoUpdateTick } from './auto-update.js';
 import { createContext } from './context.js';
 import { loadConfig } from './config.js';
 import { connect } from './db/connect.js';
-import { BlobStore } from './blobs.js';
 import { seedPresetRoles } from './preset-roles.js';
 import { grantAllPendingKeys } from './managed-keys.js';
 import { sweepHandoffs } from './handoff-store.js';
@@ -30,15 +29,13 @@ async function main(): Promise<void> {
     });
   }
 
+  const ctx = createContext(config, database);
   // Плановое обслуживание: очистка корзины по сроку хранения, старых сеансов и журналов.
   const timer = setInterval(
     () =>
-      void runMaintenance(
-        database.db,
-        new Date(),
-        new BlobStore(config.BLOB_DIR),
-        config.APP_SECRET,
-      ).catch((e: unknown) => app.log.error({ err: String(e) }, 'maintenance failed')),
+      void runMaintenance(database.db, new Date(), ctx.blobs, ctx).catch((e: unknown) =>
+        app.log.error({ err: String(e) }, 'maintenance failed'),
+      ),
     6 * 3_600_000,
   );
   timer.unref();
@@ -61,7 +58,6 @@ async function main(): Promise<void> {
   metricsTimer.unref();
   // Автоматические проверки новой версии (каждые 30 минут) и плановая установка: раз в минуту решает, пора ли.
   // shortcut: таймер в каждом процессе; помощник принимает один запрос за раз, лишние отклоняются — при нескольких экземплярах нужна общая блокировка
-  const ctx = createContext(config, database);
   let ticking = false;
   const updateTimer = setInterval(() => {
     if (config.AUTO_UPDATE === 'off') return;

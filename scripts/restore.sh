@@ -12,6 +12,8 @@
 set -euo pipefail
 # shellcheck source=lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+# shellcheck source=lib/backup.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/backup.sh"
 
 FILE=""; YES=0; SAFETY=1; REMOTE=""
 while [ $# -gt 0 ]; do
@@ -34,7 +36,7 @@ if [ -n "$REMOTE" ]; then
   FILE="$BACKUP_DIR/$REMOTE"
 fi
 [ -n "$FILE" ] && [ -f "$FILE" ] || die "Укажите существующий файл копии"
-need_cmd gpg; need_cmd tar
+need_cmd gpg; need_cmd tar; need_cmd sha256sum
 [ -r "$BACKUP_KEY_FILE" ] || die "Нет ключа резервного шифрования: $BACKUP_KEY_FILE (скопируйте ключ исходного сервера)"
 acquire_lock
 mkdir -p "$DATA_ROOT/tmp"
@@ -44,17 +46,13 @@ tmp="$(mktemp -d "$DATA_ROOT/tmp/restore.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 info "Проверка копии…"
-"$REPO_ROOT/scripts/backup.sh" --env "$ENV_FILE" --verify "$FILE" || die "Копия не прошла проверку — восстановление не начато, данные не изменены."
-gpg --batch --quiet --pinentry-mode loopback --passphrase-file "$BACKUP_KEY_FILE" -d "$FILE" | tar -x -C "$tmp"
-
-bk_ver="$(sed -n 's/.*"appVersion": *"\([^"]*\)".*/\1/p' "$tmp/manifest.json")"
-bk_mig="$(sed -n 's/.*"migrations": *\([0-9]*\).*/\1/p' "$tmp/manifest.json")"
+unpack_verified "$FILE" "$tmp" || die "Копия не прошла проверку — восстановление не начато, данные не изменены."
 code_mig="$(grep -c '"tag"' "$REPO_ROOT/apps/api/drizzle/meta/_journal.json")"
-if [ "${bk_mig:-0}" -gt "$code_mig" ]; then
-  die "Копия создана более новой версией ($bk_ver, миграций $bk_mig), чем установленная (миграций $code_mig). Сначала обновите Arklock."
+if [ "$BUNDLE_MIGRATIONS" -gt "$code_mig" ]; then
+  die "Копия создана более новой версией ($BUNDLE_VERSION, миграций $BUNDLE_MIGRATIONS), чем установленная (миграций $code_mig). Сначала обновите Arklock."
 fi
-info "Копия: версия $bk_ver, миграций $bk_mig; установленная версия $(app_version), миграций $code_mig"
-[ "$bk_mig" -ge "$code_mig" ] || info "Недостающие миграции будут применены при запуске приложения"
+info "Копия: версия $BUNDLE_VERSION, миграций $BUNDLE_MIGRATIONS; установленная версия $(app_version), миграций $code_mig"
+[ "$BUNDLE_MIGRATIONS" -ge "$code_mig" ] || info "Недостающие миграции будут применены при запуске приложения"
 
 warn "Текущая база данных проекта «$COMPOSE_PROJECT_NAME» будет ЗАМЕНЕНА данными из копии."
 if [ "$YES" -ne 1 ]; then

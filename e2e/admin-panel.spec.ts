@@ -796,7 +796,7 @@ test('directory people: find an employee in the head field, add with "+", link a
   await page.reload();
   await expect(page.getByTestId('menu-toggle')).toBeVisible({ timeout: 90_000 });
   // администратор открывает рабочую область: ключи ожидающим выдаются сами
-  await page.getByRole('link', { name: 'Arklock', exact: true }).click();
+  await page.getByRole('link', { name: /^Arklock / }).click();
   await expect(
     page.getByTestId('add-entry').or(page.getByText(/Записи появятся|entries appear/)),
   ).toBeVisible({

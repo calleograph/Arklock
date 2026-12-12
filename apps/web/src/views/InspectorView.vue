@@ -1,145 +1,149 @@
 <script setup lang="ts">
-import { vaultLabel } from '../services/helpers';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import Icon from '../components/Icon.vue';
+import InfoHint from '../components/InfoHint.vue';
 import { api, ApiError } from '../services/api';
-import {
-  checkBreaches as runCheck,
-  entriesSnapshot,
-  inspect,
-  type Issue,
-} from '../services/inspector';
-import { NO_POLICY, policyFrom, type PasswordPolicy } from '../services/policy';
+import { errorMessage, vaultLabel } from '../services/helpers';
+import { inspect, passwordHealth, type Issue, type IssueType } from '../services/inspector';
+import { policyFrom } from '../services/policy';
+import { useBreachCheck } from '../services/vaultIssues';
 import { useWorkspaceStore } from '../stores/workspace';
 
 const { t } = useI18n();
 const ws = useWorkspaceStore();
 const router = useRouter();
-
+const { breached, progress, runBreachCheck, cancel } = useBreachCheck();
+const types: IssueType[] = ['weak', 'reused', 'compromised', 'old', 'expired', 'policy'];
+const policy = ref<Record<string, unknown> | null>(null);
+const defaultAge = computed(() => Number(policy.value?.['security.passwordMaxAgeDays'] ?? 365));
 const maxAge = ref(365);
-const orgPolicy = ref<PasswordPolicy>(NO_POLICY);
-const issues = ref<Issue[]>([]);
-const checked = ref(false);
-const breachChecked = ref(false);
-const breachProgress = ref<{ done: number; total: number } | null>(null);
+const appliedAge = ref(365);
+const loading = ref(true);
+const loadError = ref('');
 const breachError = ref('');
+const reportError = ref('');
 const reported = ref('');
 const busy = ref(false);
-
-const titles = computed(() => new Map(ws.entries.map((e) => [e.id, e])));
-const grouped = computed(() => {
-  const m = new Map<string, Issue[]>();
-  for (const i of issues.value) m.set(i.type, [...(m.get(i.type) ?? []), i]);
-  return m;
-});
-const passwordIds = computed(
-  () =>
-    new Set(ws.entries.filter((e) => e.data.password && e.data.kind !== 'note').map((e) => e.id)),
+const filter = ref<IssueType | null>(null);
+const shown = ref(50);
+const ready = computed(
+  () => !loading.value && !ws.loading && !loadError.value && ws.current?.unlocked,
 );
-const total = computed(() => passwordIds.value.size);
-const score = computed(() => {
-  const bad = new Set(
-    issues.value.filter((i) => passwordIds.value.has(i.entryId)).map((i) => i.entryId),
-  ).size;
-  return total.value ? Math.round(((total.value - bad) / total.value) * 100) : null;
-});
-watch(
-  () =>
-    `${ws.currentId}:${ws.entries
-      .map((e) => `${e.id}:${e.version}`)
-      .sort()
-      .join(',')}`,
-  () => {
-    checked.value = false;
-    breachChecked.value = false;
-    issues.value = [];
-    reported.value = '';
-  },
+const local = computed(() =>
+  ready.value
+    ? inspect(ws.entries, {
+        maxAgeDays: policy.value ? appliedAge.value : 0,
+        policy: policyFrom(policy.value ?? {}),
+      })
+    : [],
 );
-
-function analyze(): void {
-  const keepCompromised = issues.value.filter((i) => i.type === 'compromised');
-  issues.value = [
-    ...inspect(ws.entries, { maxAgeDays: maxAge.value, policy: orgPolicy.value }),
-    ...keepCompromised,
-  ];
-  checked.value = true;
-}
-
-onMounted(async () => {
-  const policy = await api<Record<string, unknown>>('GET', '/auth/policy').catch(
-    () => ({}) as Record<string, unknown>,
-  );
-  if (typeof policy['security.passwordMaxAgeDays'] === 'number')
-    maxAge.value = policy['security.passwordMaxAgeDays'] as number;
-  orgPolicy.value = policyFrom(policy);
-  if (!ws.vaults.length) await ws.loadVaults();
-  if (ws.current?.unlocked && !ws.entries.length) await ws.loadTree();
-  analyze();
-  // утечки уже проверялись (например, из обзора сейфа) для этого же набора записей — показываем итог
-  const b = ws.breaches;
-  if (b && b.snapshot === entriesSnapshot(ws.currentId, ws.entries)) {
-    issues.value.push(
-      ...[...b.found].map(([entryId, info]) => ({ entryId, type: 'compromised' as const, info })),
-    );
-    breachChecked.value = true;
+const issues = computed<Issue[]>(() => [
+  ...local.value,
+  ...[...(breached.value ?? [])].map(([entryId, info]) => ({
+    entryId,
+    type: 'compromised' as const,
+    info,
+  })),
+]);
+const health = computed(() => passwordHealth(ws.entries, issues.value));
+const counts = computed(() => {
+  const map = new Map<IssueType, number>();
+  for (const i of issues.value) map.set(i.type, (map.get(i.type) ?? 0) + 1);
+  return map;
+});
+const rows = computed(() => {
+  const grouped = new Map<string, Issue[]>();
+  for (const i of issues.value) {
+    const list = grouped.get(i.entryId) ?? [];
+    list.push(i);
+    grouped.set(i.entryId, list);
   }
+  return ws.entries.flatMap((e) => {
+    const problems = grouped.get(e.id);
+    return problems ? [{ id: e.id, title: e.data.title, problems }] : [];
+  });
 });
-
-/** Проверка по базе утечек: наружу уходит только префикс SHA-1 из 5 символов; пароли не передаются. */
-async function checkBreaches(): Promise<void> {
-  breachError.value = '';
-  breachChecked.value = false;
-  const snapshot = entriesSnapshot(ws.currentId, ws.entries);
+const selected = computed(() =>
+  filter.value
+    ? rows.value.filter((r) => r.problems.some((i) => i.type === filter.value))
+    : rows.value,
+);
+const customAge = computed(() => appliedAge.value !== defaultAge.value);
+const canReport = computed(() => ws.current?.permissions.includes('vault.signals'));
+watch(filter, () => {
+  shown.value = 50;
+});
+watch([() => ws.entries, appliedAge, breached], () => {
+  reported.value = reportError.value = '';
+  if (filter.value && !counts.value.has(filter.value)) filter.value = null;
+});
+async function load(): Promise<void> {
+  loading.value = true;
+  loadError.value = breachError.value = reportError.value = reported.value = '';
   try {
-    const found = await runCheck(ws.entries, (done, total) => {
-      breachProgress.value = { done, total };
-    });
-    // записи могли измениться за время проверки — тогда итог относится к прежнему набору
-    if (snapshot === entriesSnapshot(ws.currentId, ws.entries)) {
-      ws.breaches = { snapshot, found };
-      issues.value = [
-        ...issues.value.filter((i) => i.type !== 'compromised'),
-        ...[...found].map(([entryId, info]) => ({ entryId, type: 'compromised' as const, info })),
-      ];
-      breachChecked.value = true;
-    }
+    policy.value = await api<Record<string, unknown>>('GET', '/auth/policy').catch(() => null);
+    appliedAge.value = maxAge.value = defaultAge.value;
+    if (!ws.vaults.length || ws.current?.pendingKey) await ws.loadVaults();
+    if (ws.current?.unlocked) await ws.loadTree();
   } catch (e) {
-    // Недоступность сервиса не означает «пароли безопасны»
+    loadError.value = errorMessage(e, t);
+  } finally {
+    loading.value = false;
+  }
+}
+onMounted(load);
+
+async function checkLeaks(): Promise<void> {
+  breachError.value = '';
+  try {
+    await runBreachCheck();
+  } catch (e) {
     breachError.value =
       e instanceof ApiError && e.code === 'range_unavailable'
         ? t('inspector.unavailable')
-        : t('error.generic');
-  } finally {
-    breachProgress.value = null;
+        : errorMessage(e, t);
   }
 }
 
 async function report(): Promise<void> {
   const v = ws.current;
-  if (!v) return;
+  if (!v || !ready.value || !policy.value || ws.skippedEntries || busy.value || progress.value)
+    return;
   busy.value = true;
+  reported.value = reportError.value = '';
   try {
-    const map = (type: Issue['type']) => (type === 'old' ? 'expired' : type);
-    const items = issues.value
+    // Пользовательский срок нужен для просмотра. В отчёте действует срок организации.
+    const findings = customAge.value
+      ? [
+          ...inspect(ws.entries, { maxAgeDays: defaultAge.value }),
+          ...issues.value.filter((i) => i.type === 'compromised'),
+        ]
+      : issues.value;
+    const items = findings
       .filter((i) => i.type !== 'policy')
-      .map((i) => ({ entryId: i.entryId, type: map(i.type) }));
-    const uniq = [...new Map(items.map((i) => [`${i.entryId}:${i.type}`, i])).values()];
+      .map((i) => ({ entryId: i.entryId, type: i.type === 'old' ? 'expired' : i.type }));
+    const unique = [...new Map(items.map((i) => [`${i.entryId}:${i.type}`, i])).values()];
+    if (unique.length > 2000) {
+      reportError.value = t('inspector.tooMany');
+      return;
+    }
     const res = await api<{ created: number; resolved: number }>(
       'POST',
       `/vaults/${v.id}/signals`,
       {
-        items: uniq,
-        checkedTypes: [
-          'weak',
-          'reused',
-          'expired',
-          ...(breachChecked.value ? ['compromised'] : []),
-        ],
+        versions: Object.fromEntries(ws.entries.map((e) => [e.id, e.version])),
+        items: unique,
+        checkedTypes: ['weak', 'reused', 'expired', ...(breached.value ? ['compromised'] : [])],
       },
     );
     reported.value = t('inspector.reported', res);
+  } catch (e) {
+    reportError.value =
+      e instanceof ApiError && e.code === 'stale_report'
+        ? t('inspector.stale')
+        : errorMessage(e, t);
   } finally {
     busy.value = false;
   }
@@ -148,118 +152,259 @@ async function report(): Promise<void> {
 
 <template>
   <section class="space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h1 class="text-xl font-semibold">
-        {{ t('inspector.title') }}:
-        {{ ws.current ? vaultLabel(ws.current, t) : '' }}
-      </h1>
-      <button type="button" class="btn" @click="router.push('/')">{{ t('settings.back') }}</button>
+    <header class="flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h1>
+          {{ t('inspector.title')
+          }}<InfoHint class="ml-1" :text="t('corporate.method')" :details="t('inspector.scope')" />
+        </h1>
+        <p v-if="ws.current" class="text-sm break-words text-slate-600 dark:text-slate-300">
+          {{ vaultLabel(ws.current, t) }}
+        </p>
+      </div>
+      <button type="button" class="btn shrink-0" @click="router.push('/')">
+        {{ t('settings.back') }}
+      </button>
+    </header>
+    <p v-if="loading || ws.loading" role="status" class="text-sm">{{ t('common.loading') }}</p>
+    <div
+      v-else-if="!ready"
+      class="notice notice-error flex flex-wrap items-center gap-3"
+      role="alert"
+    >
+      {{ loadError || t('inspector.locked') }}
+      <button type="button" class="btn" @click="load">{{ t('common.retry') }}</button>
     </div>
-    <p class="text-sm text-slate-500">{{ t('inspector.privacy') }}</p>
-
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="inspector-summary">
-      <div class="card p-3 text-center">
-        <div class="text-2xl font-semibold" data-testid="score">
-          {{ checked && score !== null ? `${score}%` : t('corporate.noData') }}
-        </div>
-        <div class="text-xs text-slate-500">{{ t('inspector.score') }}</div>
+    <template v-else>
+      <div
+        v-if="!policy"
+        class="notice notice-error flex flex-wrap items-center gap-2"
+        role="alert"
+      >
+        {{ t('corporate.policyUnavailable') }}
+        <button class="btn" type="button" @click="load">{{ t('common.retry') }}</button>
       </div>
       <div
-        v-for="type in ['weak', 'reused', 'old', 'expired', 'compromised', 'policy']"
-        :key="type"
-        class="card p-3 text-center"
+        v-if="ws.skippedEntries"
+        role="alert"
+        class="notice notice-error flex flex-wrap items-center gap-2"
       >
-        <div class="text-2xl font-semibold" :data-testid="`count-${type}`">
-          {{
-            type === 'compromised' && !breachChecked
-              ? t('corporate.unchecked')
-              : !checked && type !== 'compromised'
-                ? t('corporate.noData')
-                : (grouped.get(type)?.length ?? 0)
-          }}
-        </div>
-        <div class="text-xs text-slate-500">{{ t(`issue.${type}`) }}</div>
+        {{ t('inspector.partial', { n: ws.skippedEntries }) }}
+        <button class="btn" type="button" @click="load">{{ t('common.retry') }}</button>
       </div>
-    </div>
-    <p class="text-xs text-slate-500">{{ t('corporate.method') }}</p>
-
-    <div class="flex flex-wrap items-center gap-2">
-      <label class="text-sm"
-        >{{ t('inspector.maxAge') }}
-        <input
-          v-model.number="maxAge"
-          type="number"
-          min="0"
-          max="3650"
-          class="input inline-block w-24"
-      /></label>
-      <button type="button" class="btn" data-testid="btn-analyze" @click="analyze">
-        {{ t('inspector.analyze') }}
-      </button>
-      <button
-        type="button"
-        class="btn"
-        :disabled="!!breachProgress"
-        data-testid="btn-breach"
-        @click="checkBreaches"
-      >
-        {{ t('inspector.checkBreaches') }}
-      </button>
-      <button
-        v-if="ws.current && ['owner', 'admin', 'editor', 'reader'].includes(ws.current.role)"
-        type="button"
-        class="btn"
-        :disabled="busy || !checked || !!breachProgress"
-        data-testid="btn-report"
-        @click="report"
-      >
-        {{ t('inspector.report') }}
-      </button>
-      <span v-if="breachProgress" class="text-xs"
-        >{{ breachProgress.done }} / {{ breachProgress.total }}</span
-      >
-    </div>
-    <p v-if="breachError" class="text-sm text-amber-700" role="alert" data-testid="breach-error">
-      {{ breachError }}
-    </p>
-    <p
-      v-if="reported"
-      class="text-sm text-emerald-700"
-      role="status"
-      data-testid="inspector-reported"
-    >
-      {{ reported }}
-    </p>
-
-    <div v-for="[type, list] in grouped" :key="type" class="card">
-      <h2 class="border-b border-slate-200 px-3 py-2 font-medium dark:border-slate-800">
-        {{ t(`issue.${type}`) }} · {{ list.length }}
-      </h2>
-      <ul
-        class="divide-y divide-slate-200 text-sm dark:divide-slate-800"
-        :data-testid="`issues-${type}`"
-      >
-        <li
-          v-for="i in list"
-          :key="i.entryId + i.type"
-          class="flex items-center justify-between px-3 py-2"
+      <div class="card" data-testid="inspector-summary">
+        <div class="grid items-center gap-3 p-3 sm:gap-4 sm:p-4 lg:grid-cols-[1fr_2fr]">
+          <div class="flex items-center gap-4">
+            <div class="relative grid size-20 shrink-0 place-items-center sm:size-24">
+              <svg
+                viewBox="0 0 100 100"
+                class="absolute inset-0 -rotate-90"
+                fill="none"
+                stroke-width="7"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="50"
+                  cy="50"
+                  r="44"
+                  stroke="currentColor"
+                  class="text-slate-200 dark:text-slate-800"
+                />
+                <circle
+                  cx="50"
+                  cy="50"
+                  r="44"
+                  stroke="currentColor"
+                  class="text-brand-600 motion-safe:transition-[stroke-dasharray]"
+                  pathLength="100"
+                  :stroke-dasharray="`${health.total ? health.percent : 0} 100`"
+                />
+              </svg>
+              <span class="num text-2xl font-semibold" data-testid="score">{{
+                health.total ? health.percent + '%' : '—'
+              }}</span>
+            </div>
+            <div class="space-y-1">
+              <h2 class="font-semibold">{{ t('inspector.score') }}</h2>
+              <p class="text-sm">
+                {{
+                  health.total
+                    ? t('inspector.healthy', { ok: health.ok, total: health.total })
+                    : t('inspector.noPasswords')
+                }}
+              </p>
+              <p v-if="health.total" class="text-xs text-slate-600 dark:text-slate-300">
+                {{ t(breached ? 'inspector.checked' : 'overview.healthNoLeaks') }}
+              </p>
+            </div>
+          </div>
+          <div
+            class="grid grid-cols-2 gap-x-2 gap-y-1 sm:gap-x-4"
+            role="group"
+            :aria-label="t('inspector.filter')"
+          >
+            <button
+              v-for="type in types"
+              :key="type"
+              type="button"
+              :aria-pressed="filter === type"
+              :disabled="!counts.has(type)"
+              class="flex min-h-11 items-center justify-between gap-1 rounded-md bg-slate-100 px-2 py-1 text-left text-sm max-sm:text-xs max-sm:flex-wrap disabled:bg-transparent enabled:text-brand-700 dark:enabled:text-slate-100 dark:bg-slate-800 dark:disabled:bg-transparent sm:gap-2 transition-colors enabled:cursor-pointer enabled:hover:bg-brand-50 aria-pressed:bg-brand-100 aria-pressed:text-brand-700 disabled:text-slate-600 dark:disabled:text-slate-300"
+              :data-testid="`filter-${type}`"
+              @click="filter = filter === type ? null : type"
+            >
+              <span class="sm:hidden">{{ t(`inspector.short.${type}`) }}</span>
+              <span class="max-sm:hidden">{{ t(`issue.${type}`) }}</span>
+              <span
+                class="num shrink-0"
+                :class="counts.has(type) ? 'badge-brand font-semibold' : 'text-xs'"
+                :data-testid="`count-${type}`"
+                >{{
+                  (type === 'compromised' && !breached) ||
+                  (!policy && (type === 'policy' || type === 'old'))
+                    ? t('corporate.unchecked')
+                    : (counts.get(type) ?? 0)
+                }}</span
+              >
+            </button>
+          </div>
+        </div>
+        <form
+          class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 p-4 dark:border-slate-800"
+          @submit.prevent="appliedAge = maxAge"
         >
-          <span class="truncate"
-            >{{ titles.get(i.entryId)?.data.title
-            }}<span v-if="i.info" class="text-xs text-slate-500"> · {{ i.info }}×</span></span
-          >
-          <button
-            type="button"
-            class="btn"
-            @click="router.push({ path: '/', query: { entry: i.entryId } })"
-          >
-            {{ t('inspector.open') }}
+          <div class="flex flex-wrap items-center gap-2 max-sm:w-full">
+            <label for="inspector-age" class="text-sm max-sm:w-full">{{
+              t('inspector.maxAge')
+            }}</label>
+            <input
+              id="inspector-age"
+              v-model.number="maxAge"
+              type="number"
+              min="0"
+              max="3650"
+              required
+              class="input !w-24 max-sm:grow"
+              :disabled="busy || !policy"
+            />
+            <button
+              type="submit"
+              class="btn max-sm:grow"
+              :disabled="busy || !policy"
+              data-testid="btn-analyze"
+            >
+              {{ t('inspector.analyze') }}
+            </button>
+          </div>
+          <button v-if="progress" type="button" class="btn max-sm:w-full" @click="cancel">
+            {{ t('common.cancel') }}
+            <span class="num" role="status">{{ progress.done }} / {{ progress.total }}</span>
           </button>
-        </li>
-      </ul>
-    </div>
-    <p v-if="checked && !issues.length" class="text-sm text-emerald-700" data-testid="no-issues">
-      {{ t('inspector.clean') }}
-    </p>
+          <button
+            v-else
+            class="btn-primary max-sm:w-full"
+            type="button"
+            data-testid="btn-breach"
+            :disabled="busy || !health.total"
+            @click="checkLeaks"
+          >
+            <Icon name="shield" />{{ t('inspector.checkBreaches') }}
+          </button>
+        </form>
+        <p class="px-4 pb-4 text-xs text-slate-600 dark:text-slate-300">
+          {{ t('inspector.privacy') }}
+        </p>
+      </div>
+      <p v-if="breachError" class="notice notice-error" role="alert" data-testid="breach-error">
+        {{ breachError }}
+      </p>
+      <p v-if="customAge" class="text-sm" role="status">
+        {{ t('inspector.custom', { days: defaultAge, age: appliedAge }) }}
+      </p>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="font-semibold" aria-live="polite">
+            {{ filter ? t(`issue.${filter}`) : t('corporate.attention') }} · {{ selected.length }}
+          </h2>
+          <button
+            v-if="filter"
+            type="button"
+            class="btn-ghost"
+            data-testid="inspector-reset"
+            @click="filter = null"
+          >
+            <Icon name="x" />{{ t('inspector.reset') }}
+          </button>
+        </div>
+        <button
+          v-if="canReport"
+          type="button"
+          class="btn"
+          :aria-busy="busy"
+          :disabled="busy || !policy || !!ws.skippedEntries || !!progress || !ws.entries.length"
+          data-testid="btn-report"
+          @click="report"
+        >
+          <Icon name="bell" />{{ t('inspector.report') }}
+        </button>
+      </div>
+      <div
+        v-if="reportError"
+        class="notice notice-error flex flex-wrap items-center gap-2"
+        role="alert"
+        data-testid="report-error"
+      >
+        {{ reportError }}
+        <button type="button" class="btn" @click="load">{{ t('entryPanel.refresh') }}</button>
+      </div>
+      <p
+        v-if="reported"
+        class="text-sm text-emerald-800 dark:text-emerald-300"
+        role="status"
+        data-testid="inspector-reported"
+      >
+        {{ reported }}
+      </p>
+      <div v-if="selected.length" class="card">
+        <ul
+          class="divide-y divide-slate-200 text-sm dark:divide-slate-800"
+          data-testid="issues-list"
+        >
+          <li
+            v-for="row in selected.slice(0, shown)"
+            :key="row.id"
+            class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-brand-50/50 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto]"
+          >
+            <span class="font-medium [overflow-wrap:anywhere]">{{ row.title }}</span>
+            <span class="flex flex-wrap gap-1 max-md:col-span-2 max-md:row-start-2">
+              <span
+                v-for="{ type, info } in row.problems"
+                :key="type"
+                :class="
+                  type === 'compromised'
+                    ? 'badge bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200'
+                    : 'badge'
+                "
+                >{{ t(`issue.${type}`) }}<template v-if="info"> · {{ info }}×</template></span
+              >
+            </span>
+            <button
+              type="button"
+              class="btn max-md:col-start-2 max-md:row-start-1"
+              :aria-label="t('inspector.open') + ' ' + row.title"
+              @click="router.push({ path: '/', query: { entry: row.id } })"
+            >
+              {{ t('inspector.open') }}
+            </button>
+          </li>
+        </ul>
+        <button v-if="selected.length > shown" type="button" class="btn m-3" @click="shown += 50">
+          {{ t('notifications.more') }}
+        </button>
+      </div>
+      <p v-else-if="policy && !ws.skippedEntries" class="card p-4 text-sm" data-testid="no-issues">
+        {{ t(health.total ? 'inspector.clean' : 'inspector.noPasswords') }}
+      </p>
+    </template>
   </section>
 </template>

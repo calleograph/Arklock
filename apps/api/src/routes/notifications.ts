@@ -14,7 +14,13 @@ import { AppError, forbidden, notFound, parse } from '../errors.js';
 import { requireVault } from '../access.js';
 import { observeUpdaterNotifications } from '../notifications.js';
 
-const defaults = { access: true, security: true, sharing: true, system: true };
+const preferences = {
+  access: notificationPreferences.access,
+  security: notificationPreferences.security,
+  sharing: notificationPreferences.sharing,
+  system: notificationPreferences.system,
+  digestEmail: notificationPreferences.digestEmail,
+};
 const idParam = z.object({ id: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER) });
 export const registerNotificationRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async (
   app,
@@ -69,12 +75,10 @@ export const registerNotificationRoutes: FastifyPluginAsync<{ ctx: AppContext }>
   });
   app.get('/notifications/preferences', async (req) => {
     const [row] = await db
-      .select()
+      .select(preferences)
       .from(notificationPreferences)
       .where(eq(notificationPreferences.userId, authOf(req).user.id));
-    return row
-      ? { access: row.access, security: row.security, sharing: row.sharing, system: row.system }
-      : defaults;
+    return row ?? { access: true, security: true, sharing: true, system: true, digestEmail: false };
   });
   app.put('/notifications/preferences', async (req) => {
     const { user } = authOf(req);
@@ -85,15 +89,17 @@ export const registerNotificationRoutes: FastifyPluginAsync<{ ctx: AppContext }>
           security: z.boolean(),
           sharing: z.boolean(),
           system: z.boolean(),
+          digestEmail: z.boolean().optional(),
         })
         .strict(),
       req.body,
     );
-    await db
+    const [saved] = await db
       .insert(notificationPreferences)
       .values({ userId: user.id, ...body })
-      .onConflictDoUpdate({ target: notificationPreferences.userId, set: body });
-    return body;
+      .onConflictDoUpdate({ target: notificationPreferences.userId, set: body })
+      .returning(preferences);
+    return saved;
   });
   app.post('/notifications/read-all', async (req) => {
     await db
@@ -136,7 +142,11 @@ export const registerNotificationRoutes: FastifyPluginAsync<{ ctx: AppContext }>
         ...(body.archived !== undefined ? { archivedAt: body.archived ? new Date() : null } : {}),
       })
       .where(and(eq(userNotifications.id, id), eq(userNotifications.userId, authOf(req).user.id)))
-      .returning({ id: userNotifications.id });
+      .returning({
+        id: userNotifications.id,
+        readAt: userNotifications.readAt,
+        archivedAt: userNotifications.archivedAt,
+      });
     if (!row) throw notFound();
     return row;
   });
