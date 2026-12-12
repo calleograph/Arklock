@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+// В браузере CSP запрещает динамический код. Отключаем пробу Zod до создания первых схем.
+if ('document' in globalThis) z.config({ jitless: true });
+
 export const API_PREFIX = '/api/v1';
 
 export const uuid = z.uuid();

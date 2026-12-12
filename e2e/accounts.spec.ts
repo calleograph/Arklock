@@ -13,6 +13,11 @@ test('register, store a secret, lock, unlock and sign in again — secrets never
 }) => {
   const requestBodies: string[] = [];
   const problems: string[] = [];
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (event) => {
+      if (event.blockedURI === 'eval') console.error('CSP blocked dynamic code');
+    });
+  });
   page.on('request', (r) => {
     const body = r.postData();
     if (body) requestBodies.push(body);
@@ -114,7 +119,9 @@ test('register, store a secret, lock, unlock and sign in again — secrets never
   expect(joined).not.toContain('mail.example.com');
 
   // Политика содержимого не блокирует приложение (в т.ч. WebAssembly для Argon2id).
-  expect(problems.filter((p) => /Content Security Policy|CSP|WebAssembly/i.test(p))).toEqual([]);
+  expect(problems.filter((p) => /Content[ -]Security[ -]Policy|CSP|WebAssembly/i.test(p))).toEqual(
+    [],
+  );
 });
 
 test('recover access with the recovery key: same data, old password stops working', async ({
