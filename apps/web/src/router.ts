@@ -1,12 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import AuthView from './views/AuthView.vue';
-import SecurityView from './views/SecurityView.vue';
-import StatusView from './views/StatusView.vue';
-import AdminView from './views/AdminView.vue';
 import HandoffOpenView from './views/HandoffOpenView.vue';
 import SsoDoneView from './views/SsoDoneView.vue';
-import InspectorView from './views/InspectorView.vue';
-import VaultSettingsView from './views/VaultSettingsView.vue';
 import WorkspaceView from './views/WorkspaceView.vue';
 import { useAuthStore } from './stores/auth';
 
@@ -23,7 +18,7 @@ export const router = createRouter({
     {
       path: '/vault/:id/settings',
       name: 'vault-settings',
-      component: VaultSettingsView,
+      component: () => import('./views/VaultSettingsView.vue'),
       meta: { requiresUnlock: true },
     },
     // импорт и экспорт живут в администрировании (только главный администратор); старые ссылки ведут туда
@@ -41,7 +36,7 @@ export const router = createRouter({
     {
       path: '/inspector',
       name: 'inspector',
-      component: InspectorView,
+      component: () => import('./views/InspectorView.vue'),
       meta: { requiresUnlock: true },
     },
     { path: '/h/:id', name: 'handoff', component: HandoffOpenView },
@@ -57,7 +52,7 @@ export const router = createRouter({
     {
       path: '/admin/:tab(users|circles|settings|ledger|overview|resources|containers|backups|logs|storage|diagnostics|certificates|smtp|ldap|sso|saml|syslog|webhooks|invitations|roles|updates|organization|automation|access|vaults|wizards|transfer|shield|keys)?',
       name: 'admin',
-      component: AdminView,
+      component: () => import('./views/AdminView.vue'),
       meta: { requiresUnlock: true, requiresAdmin: true },
     },
     {
@@ -69,10 +64,10 @@ export const router = createRouter({
     {
       path: '/security',
       name: 'security',
-      component: SecurityView,
+      component: () => import('./views/SecurityView.vue'),
       meta: { requiresUnlock: true },
     },
-    { path: '/status', name: 'status', component: StatusView },
+    { path: '/status', name: 'status', component: () => import('./views/StatusView.vue') },
     { path: '/help', name: 'help', component: () => import('./views/HelpView.vue') },
     { path: '/login', name: 'login', component: AuthView, meta: { guestOnly: true } },
     { path: '/unlock', name: 'unlock', component: AuthView },

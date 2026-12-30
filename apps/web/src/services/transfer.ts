@@ -1,3 +1,4 @@
+import { parseTotpInput } from '@arklock/crypto';
 import {
   decrypt,
   encrypt,
@@ -123,6 +124,16 @@ export function positionalMapping(columns: number): CsvField[] {
   return Array.from({ length: columns }, (_, i) => order[i] ?? 'ignore');
 }
 
+const badTotp = (v: string): boolean => {
+  if (!v) return false;
+  try {
+    parseTotpInput(v);
+    return false;
+  } catch {
+    return true;
+  }
+};
+
 export function importCsv(rows: string[][], mapping: CsvField[], hasHeader = true): ImportResult {
   const items: ImportItem[] = [];
   const errors: string[] = [];
@@ -131,7 +142,9 @@ export function importCsv(rows: string[][], mapping: CsvField[], hasHeader = tru
     const d = blankEntry('login');
     let folder = '';
     mapping.forEach((f, i) => {
-      const v = (r[i] ?? '').trim();
+      const raw = r[i] ?? '';
+      // апостроф, добавленный при выгрузке против формул, снимается обратно; пароль не обрезается
+      const v = (f === 'password' ? raw : raw.trim()).replace(/^'(?=[=+\-@\t\r])/, '');
       if (!v || f === 'ignore') return;
       if (f === 'folder') folder = v;
       else if (f === 'tags')
@@ -146,6 +159,7 @@ export function importCsv(rows: string[][], mapping: CsvField[], hasHeader = tru
       return;
     }
     if (!d.title) d.title = hostOf(d.url) || d.username || 'Без названия';
+    if (badTotp(d.totp)) errors.push(`Строка ${line}: секрет TOTP не распознан`);
     items.push({
       data: d,
       path: folder
@@ -204,6 +218,16 @@ export function importBitwardenJson(text: string): ImportResult {
     d.fields = fields
       .filter((f) => f.name)
       .map((f) => ({ name: f.name!, value: f.value ?? '', secret: f.type === 1 }));
+    for (const [i, u] of (login.uris ?? []).slice(1).entries())
+      if (u.uri) d.fields.push({ name: `URL ${i + 2}`, value: u.uri, secret: false });
+    // карты, удостоверения и ключи SSH: своих типов нет, данные сохраняются скрытыми полями заметки
+    const extra = (it.card ?? it.identity ?? it.sshKey) as Record<string, unknown> | undefined;
+    if (extra) {
+      d.kind = 'note';
+      for (const [name, value] of Object.entries(extra))
+        if (value) d.fields.push({ name, value: String(value), secret: true });
+    }
+    if (badTotp(d.totp)) errors.push(`${d.title}: секрет TOTP не распознан`);
     if (!d.title) {
       errors.push('Запись без названия пропущена');
       continue;

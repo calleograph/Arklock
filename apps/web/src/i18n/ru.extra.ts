@@ -1075,8 +1075,8 @@ export default {
     selected: 'Выбрано: {n}',
     selectAll: 'Выбрать все',
     allKinds: 'Все типы',
-    sortTitle: 'По названию',
-    sortUpdated: 'По изменению',
+    sortTitle: 'Название',
+    sortUpdated: 'Дата',
     keyLogBroken:
       'Проверка безопасности не пройдена: данные о пользователях могли быть подменены. Не передавайте пароли и не принимайте новые сейфы, сообщите администратору.',
     pendingKey:
@@ -1492,7 +1492,7 @@ export default {
       updates: 'Обновления',
       access: 'Доступы',
       vaults: 'Сейфы',
-      wizards: 'Первоначальная настройка',
+      wizards: 'Настройка',
       organization: 'Главный администратор',
       invitations: 'Создание и приглашение',
       roles: 'Роли',

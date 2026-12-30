@@ -27,6 +27,8 @@ export class AttemptLimiter {
     const list = this.prune(key);
     list.push(this.now());
     this.hits.set(key, list);
+    // Перебор случайных ключей иначе раздувает карту без предела; prune удаляет протухшие.
+    if (this.hits.size > 10_000) for (const k of this.hits.keys()) this.prune(k);
   }
 
   reset(key: string): void {

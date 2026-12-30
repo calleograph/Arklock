@@ -9,6 +9,7 @@ export default {
     signOut: 'Sign out',
   },
   common: {
+    confirmRemove: 'Remove? This cannot be undone.',
     email: 'Email',
     name: 'Name',
     password: 'Vault unlock password',
@@ -89,6 +90,7 @@ export default {
     search: 'Search by title, username, address',
     entryTitle: 'Title',
     username: 'Username',
+    generateUsername: 'Generate a random username',
     password: 'Password',
     url: 'Address',
     notes: 'Notes',

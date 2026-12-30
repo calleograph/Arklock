@@ -215,14 +215,14 @@ function sourceLabel(source: string): string {
           </button>
         </div>
       </div>
-      <!-- граница защиты видна всегда одной строкой, подробности раскрываются -->
-      <details
+      <!-- граница защиты видна сразу: предупреждение о запрете не должно прятаться за раскрытием -->
+      <div
         class="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200"
         data-testid="crypto-notice"
       >
-        <summary class="cursor-pointer">{{ t('entryPanel.cryptoShort') }}</summary>
+        <p class="font-medium">{{ t('entryPanel.cryptoShort') }}</p>
         <p class="mt-1">{{ t('entryPanel.cryptoNotice') }}</p>
-      </details>
+      </div>
       <section class="space-y-2">
         <h3 class="font-medium">{{ t('entryPanel.actualAccess') }}</h3>
         <ul class="divide-y divide-slate-200 dark:divide-slate-800">

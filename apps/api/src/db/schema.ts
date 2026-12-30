@@ -132,7 +132,11 @@ export const ledger = pgTable(
     detail: jsonb('detail'),
   },
   // журнал объекта выбирает события по target: без индекса — полный просмотр журнала
-  (t) => [index('ledger_at_idx').on(t.at), index('ledger_target_idx').on(t.target, t.id)],
+  (t) => [
+    index('ledger_at_idx').on(t.at),
+    index('ledger_target_idx').on(t.target, t.id),
+    index('ledger_actor_idx').on(t.actor, t.id),
+  ],
 );
 
 /**

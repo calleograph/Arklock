@@ -178,8 +178,11 @@ export const registerVaultRoutes: FastifyPluginAsync<{ ctx: AppContext }> = asyn
     ).map((c) => c.id);
     const out: VaultInfo[] = [];
     const now = new Date();
-    for (const v of vs) {
-      const a = await loadAccess(db, v.id, user.id, now, { vault: v, circleIds });
+    const access = await Promise.all(
+      vs.map((v) => loadAccess(db, v.id, user.id, now, { vault: v, circleIds })),
+    );
+    for (const [i, v] of vs.entries()) {
+      const a = access[i]!;
       if (!a.role) continue;
       const k = keys.find((x) => x.k.vaultId === v.id);
       out.push({

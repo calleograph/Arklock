@@ -12,14 +12,13 @@ ENV npm_config_fetch_retries=5 npm_config_fetch_retry_mintimeout=20000 npm_confi
 RUN npm ci --no-audit --no-fund
 RUN npm run build
 
-FROM node:24-slim AS runtime
+FROM node:24-alpine AS runtime
 # по этой метке обновление находит свои безымянные остатки прежних сборок и не трогает чужие образы
 LABEL org.opencontainers.image.title="Arklock"
 ENV NODE_ENV=production
-# Обновления безопасности Debian, ещё не попавшие в базовый образ. Проверка версии libc6 не даёт собрать
-# образ с CVE-2026-136270. npm в работающем приложении не нужен и несёт свои зависимости — удаляется.
-RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
-  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.36-9+deb12u15
+# Alpine вместо Debian: в образе в разы меньше системных пакетов и замечаний без исправлений; glibc в нём нет.
+# npm в работающем приложении не нужен и несёт свои зависимости — удаляется.
+RUN apk upgrade --no-cache
 WORKDIR /srv/arklock
 COPY package.json package-lock.json ./
 COPY packages/crypto/package.json packages/crypto/

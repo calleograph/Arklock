@@ -723,11 +723,14 @@ export const registerContentRoutes: FastifyPluginAsync<{ ctx: AppContext }> = as
         db,
         doomed.map((d) => d.id),
       );
-      await db
-        .delete(entries)
-        .where(and(eq(entries.vaultId, vaultId), inArray(entries.branchId, ids)));
+      // Файлы удаляем после коммита: при откате строки остаются и вложения не теряются.
+      await db.transaction(async (tx) => {
+        await tx
+          .delete(entries)
+          .where(and(eq(entries.vaultId, vaultId), inArray(entries.branchId, ids)));
+        await tx.delete(branches).where(inArray(branches.id, ids));
+      });
       await ctx.blobs.remove(blobIds);
-      await db.delete(branches).where(inArray(branches.id, ids));
       await audit(db, `user:${user.id}`, 'branch.purge', `branch:${branchId}`, { vault: vaultId });
       return reply.status(204).send();
     }

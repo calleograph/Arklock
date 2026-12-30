@@ -356,7 +356,10 @@ const grantTargets = computed(() => {
   for (const e of ws.entries) out.push({ id: e.id, label: e.data.title, type: 'entry' });
   return out;
 });
-const revokeGrant = (gid: string) => run(() => api('DELETE', `/vaults/${id}/grants/${gid}`));
+function revokeGrant(gid: string): void {
+  if (window.confirm(t('common.confirmRemove')))
+    void run(() => api('DELETE', `/vaults/${id}/grants/${gid}`));
+}
 const targetLabel = (g: { targetType: string; targetId: string }) =>
   grantTargets.value.find((x) => x.id === g.targetId)?.label ?? g.targetId.slice(0, 8);
 
@@ -824,7 +827,12 @@ void decryptEntry;
           {{ t('settings.transferTitle')
           }}<InfoHint class="ml-1" :text="t('settings.transferHint')" />
         </h3>
-        <select v-model="heir" class="input" data-testid="heir">
+        <select
+          v-model="heir"
+          class="input"
+          data-testid="heir"
+          :aria-label="t('settings.transferTitle')"
+        >
           <option value="">—</option>
           <option v-for="m in heirs" :key="m.userId" :value="m.userId">
             {{ m.name }} · {{ m.email }}
@@ -835,6 +843,7 @@ void decryptEntry;
           class="input"
           :placeholder="t('settings.transferConfirm', { name: vaultLabel(vault, t) })"
           data-testid="heir-confirm"
+          :aria-label="t('settings.transferConfirm', { name: vaultLabel(vault, t) })"
         />
         <div class="btn-row">
           <button

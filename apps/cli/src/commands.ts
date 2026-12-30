@@ -2,6 +2,7 @@ import {
   encryptEntry,
   generatePassphrase,
   generatePassword,
+  generatorFrom,
   parseTotpInput,
   totp,
   totpRemaining,
@@ -15,6 +16,8 @@ import {
   type Credentials,
   type Entry,
   type Opened,
+  Api,
+  searchText,
 } from '@arklock/client';
 
 export interface Config {
@@ -106,6 +109,18 @@ async function password(io: Io): Promise<string> {
   return typed;
 }
 
+/** Генератор по правилам организации; без настроенного сервера — значения по умолчанию. */
+async function policyPassword(io: Io, length?: string): Promise<string> {
+  let raw: Record<string, unknown> = {};
+  try {
+    raw = await new Api(credentials(io), io.fetchFn).call('GET', '/auth/policy');
+  } catch {
+    /* команда generate работает и без сервера */
+  }
+  const d = generatorFrom(raw);
+  return generatePassword({ ...d, length: length ? Number(length) : d.length });
+}
+
 async function open(io: Io): Promise<Opened> {
   const cfg = io.loadConfig();
   const o = await openAccount(credentials(io), await password(io), {
@@ -183,11 +198,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
         return 0;
 
       case 'generate': {
-        const length = Number(str(p, 'length') ?? 20);
+        const length = str(p, 'length');
         io.out(
           (p.flags.has('phrase')
-            ? generatePassphrase({ words: Number(str(p, 'length') ?? 5) })
-            : generatePassword({ length })) + '\n',
+            ? generatePassphrase({ words: Number(length ?? 5) })
+            : await policyPassword(io, length)) + '\n',
         );
         return 0;
       }
@@ -249,11 +264,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         const o = await open(io);
         const q = (str(p, 'q') ?? '').toLowerCase();
         const items = (await allEntries(o, str(p, 'vault')))
-          .filter(
-            (e) =>
-              !q ||
-              `${e.title} ${e.username} ${e.url} ${e.tags.join(' ')}`.toLowerCase().includes(q),
-          )
+          .filter((e) => !q || searchText(e).includes(q))
           .sort((a, b) => a.title.localeCompare(b.title));
         if (p.flags.has('json'))
           io.out(
@@ -350,7 +361,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
           branchId = parent;
         }
         const pw = p.flags.has('generate')
-          ? generatePassword({ length: Number(str(p, 'length') ?? 20) })
+          ? await policyPassword(io, str(p, 'length'))
           : (str(p, 'password') ?? io.env.ARKLOCK_ENTRY_PASSWORD ?? '');
         const id = crypto.randomUUID();
         const payload = {

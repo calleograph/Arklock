@@ -60,6 +60,18 @@ export interface Entry {
   raw: Record<string, unknown>;
 }
 
+/** То, по чему ищут запись: значения скрытых полей в поиск не попадают. */
+export const searchText = (e: Entry): string =>
+  [
+    e.title,
+    e.username,
+    e.url,
+    ...e.tags,
+    ...e.fields.flatMap((f) => (f.secret ? [f.name] : [f.name, f.value])),
+  ]
+    .join(' ')
+    .toLowerCase();
+
 export class Api {
   constructor(
     private readonly cred: Credentials,

@@ -369,13 +369,19 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       path: string;
     }[] = [];
     let unavailable = 0;
+    const trees = new Map(
+      vaults.value
+        .filter((x) => x.unlocked)
+        .map((x) => [x.id, fetchTree(x.id, false).catch(() => null)]),
+    );
     for (const vault of vaults.value) {
       if (!vault.unlocked) {
         unavailable++;
         continue;
       }
       try {
-        const tree = await fetchTree(vault.id, false);
+        const tree = await trees.get(vault.id);
+        if (!tree) throw new Error('unreadable');
         if (!useAuthStore().unlocked || useAuthStore().user?.id !== userId)
           return { matches: [], unavailable: 0 };
         const branches = new Map(tree.branches.map((b) => [b.id, b]));

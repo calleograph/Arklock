@@ -57,11 +57,13 @@ const disable = () =>
     await disablePin(auth.user!.id);
     notice.value = t('pin.removed');
   });
-const remove = (id: string) =>
-  run(async () => {
+const remove = (id: string) => {
+  if (!window.confirm(t('common.confirmRemove'))) return;
+  void run(async () => {
     if (id === pinDeviceId(auth.user!.id)) await disablePin(auth.user!.id);
     else await api('DELETE', `/auth/pin/${id}`);
   });
+};
 </script>
 
 <template>

@@ -1070,8 +1070,8 @@ export default {
     selected: 'Selected: {n}',
     selectAll: 'Select all',
     allKinds: 'All types',
-    sortTitle: 'By title',
-    sortUpdated: 'By modified',
+    sortTitle: 'Title',
+    sortUpdated: 'Modified',
     keyLogBroken:
       'The security check failed: user data may have been tampered with. Do not share passwords or accept new vaults, tell an administrator.',
     pendingKey:

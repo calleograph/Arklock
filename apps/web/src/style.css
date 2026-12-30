@@ -1183,6 +1183,10 @@ h2 {
   .vault-search + div {
     margin-left: auto;
   }
+  /* в покое поле узкое: обрезанное слово хуже одного значка лупы */
+  .vault-search:not(:focus-within) input::placeholder {
+    color: transparent;
+  }
   a:has(+ .vault-search:focus-within),
   .vault-search:focus-within + div > a {
     visibility: hidden;

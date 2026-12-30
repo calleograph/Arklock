@@ -6,6 +6,7 @@ import {
   estimateStrength,
   generatePassphrase,
   generatePassword,
+  generateUsername,
   parseTotpInput,
   totp,
   totpRemaining,
@@ -842,7 +843,7 @@ const fmt = (iso: string) => when(iso);
 
           <div
             ref="tabBar"
-            class="tabs mb-3 flex justify-between gap-3 overflow-x-auto"
+            class="tabs mb-3 flex justify-between gap-3 overflow-x-auto max-sm:grid max-sm:grid-cols-5 max-sm:gap-1"
             role="tablist"
             :aria-label="t('entryPanel.tabsLabel')"
             @keydown="tabKey"
@@ -853,7 +854,7 @@ const fmt = (iso: string) => when(iso);
               :key="value"
               type="button"
               role="tab"
-              class="tab"
+              class="tab max-sm:px-0 max-sm:text-center max-sm:text-xs"
               :aria-selected="shownTab === value"
               :aria-controls="`entry-panel-${value === 'files' ? 'details' : value}`"
               :tabindex="shownTab === value ? 0 : -1"
@@ -1359,17 +1360,31 @@ const fmt = (iso: string) => when(iso);
             />
           </div>
           <template v-if="form.kind !== 'note'">
-            <label class="block text-sm"
-              ><span class="field-label">{{
+            <div class="text-sm">
+              <span class="field-label">{{
                 form.kind === 'apikey' ? t('kindFields.service') : t('vault.username')
               }}</span>
-              <input
-                v-model="form.username"
-                maxlength="300"
-                autocomplete="off"
-                class="input"
-                data-testid="f-username"
-            /></label>
+              <div class="flex gap-1">
+                <input
+                  v-model="form.username"
+                  maxlength="300"
+                  autocomplete="off"
+                  class="input"
+                  :aria-label="
+                    form.kind === 'apikey' ? t('kindFields.service') : t('vault.username')
+                  "
+                  data-testid="f-username"
+                />
+                <!-- только в пустое поле: введённый логин кнопка не затирает -->
+                <IconButton
+                  v-if="form.kind === 'login' && !form.username"
+                  icon="dice"
+                  :label="t('vault.generateUsername')"
+                  data-testid="f-username-gen"
+                  @click="form.username = generateUsername()"
+                />
+              </div>
+            </div>
             <div class="text-sm">
               <span class="field-label">{{
                 form.kind === 'apikey' ? t('vault.secret') : t('vault.password')

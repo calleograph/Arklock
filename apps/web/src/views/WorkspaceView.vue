@@ -452,12 +452,14 @@ function toggleAll(): void {
   selected.value = allSelected.value ? new Set() : new Set(list.value.map((e) => e.id));
 }
 
-async function run(fn: () => Promise<unknown>): Promise<void> {
+async function run(fn: () => Promise<unknown>): Promise<boolean> {
   error.value = '';
   try {
     await fn();
+    return true;
   } catch (e) {
     error.value = errorMessage(e, t);
+    return false;
   }
 }
 
@@ -658,10 +660,15 @@ function ask(title: string, value: string, action: (v: string) => Promise<void>)
 }
 async function submitDialog(): Promise<void> {
   const d = dialog.value;
-  if (!d || !d.value.trim()) return;
-  await run(() => d.action(d.value));
-  dialog.value = null;
+  if (!d || !d.value.trim() || submitting.value) return;
+  submitting.value = true;
+  try {
+    if (await run(() => d.action(d.value))) dialog.value = null;
+  } finally {
+    submitting.value = false;
+  }
 }
+const submitting = ref(false);
 
 /** Новая папка создаётся в выбранной папке (или в корне); подпись кнопки называет место. */
 const newFolderLabel = computed(() =>
@@ -1579,15 +1586,19 @@ void router;
       class="modal-scrim flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
+      aria-labelledby="name-dialog-title"
+      @keydown.esc="dialog = null"
     >
       <form
         class="modal w-full max-w-sm space-y-3 p-4"
         data-testid="name-dialog"
         @submit.prevent="submitDialog"
       >
-        <h2 class="font-semibold">{{ dialog.title }}</h2>
+        <h2 id="name-dialog-title" class="font-semibold">{{ dialog.title }}</h2>
+        <p v-if="error" class="notice notice-error" role="alert">{{ error }}</p>
         <input
           v-model="dialog.value"
+          aria-labelledby="name-dialog-title"
           required
           maxlength="100"
           class="input"
@@ -1600,6 +1611,7 @@ void router;
             type="submit"
             class="btn-primary"
             data-testid="name-ok"
+            :disabled="submitting"
           >
             {{ t('common.save') }}
           </button>

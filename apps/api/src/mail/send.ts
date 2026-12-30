@@ -349,17 +349,22 @@ export async function notifySecurity(
   text: string,
   category: MailCategory = 'security',
 ): Promise<void> {
-  const [flag] = await ctx.db
-    .select()
-    .from(settings)
-    .where(eq(settings.key, 'notifications.security'));
-  if (flag?.value === false) return;
-  const [user] = await ctx.db
-    .select({ email: users.email })
-    .from(users)
-    .where(eq(users.id, userId));
-  if (user?.email) {
-    const rendered = await renderMail(ctx, 'security', { subject, text });
-    await sendMail(ctx, user.email, rendered.subject, rendered.text, 'security', category);
+  // Вызывается через void без catch: ошибка БД не должна уронить процесс.
+  try {
+    const [flag] = await ctx.db
+      .select()
+      .from(settings)
+      .where(eq(settings.key, 'notifications.security'));
+    if (flag?.value === false) return;
+    const [user] = await ctx.db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, userId));
+    if (user?.email) {
+      const rendered = await renderMail(ctx, 'security', { subject, text });
+      await sendMail(ctx, user.email, rendered.subject, rendered.text, 'security', category);
+    }
+  } catch (err) {
+    console.error('security notification failed', (err as Error).message);
   }
 }

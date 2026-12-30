@@ -9,6 +9,7 @@ export default {
     signOut: 'Выйти',
   },
   common: {
+    confirmRemove: 'Удалить? Отменить это нельзя.',
     email: 'Эл. почта',
     name: 'Имя',
     password: 'Пароль разблокировки сейфов',
@@ -89,6 +90,7 @@ export default {
     search: 'Поиск по названию, логину, адресу',
     entryTitle: 'Название',
     username: 'Логин',
+    generateUsername: 'Придумать случайный логин',
     password: 'Пароль',
     url: 'Адрес',
     notes: 'Заметки',

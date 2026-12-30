@@ -6,6 +6,7 @@ import {
   openAccount,
   passwordLogin,
   saveEntry,
+  searchText,
   type Entry,
   type EntryInput,
   type Opened,
@@ -13,10 +14,12 @@ import {
 import {
   generatePassphrase,
   generatePassword,
+  generatorFrom,
   parseTotpInput,
   totp,
   totpRemaining,
 } from '@arklock/crypto';
+import { scheduleClear } from './clipboard';
 import { fillInPage } from './fill';
 import { isDowngrade, matchUrl } from './match';
 import { loadPrefs, loadUnlocked, lock, saveUnlocked, savePrefs, touch, type Prefs } from './store';
@@ -242,9 +245,18 @@ function showLogin(message = ''): void {
 
 async function copy(text: string, btn: HTMLButtonElement): Promise<void> {
   await navigator.clipboard.writeText(text);
+  await scheduleClear(text);
   const old = btn.textContent;
   btn.textContent = T('Copied', 'Скопировано');
   setTimeout(() => (btn.textContent = old), 1200);
+}
+
+/** Пароль по правилам генератора организации; без связи с сервером — по значениям по умолчанию. */
+async function newPassword(): Promise<string> {
+  const policy = await opened?.api
+    .call<Record<string, unknown>>('GET', '/auth/policy')
+    .catch(() => undefined);
+  return generatePassword(generatorFrom(policy ?? {}));
 }
 
 async function fill(e: Entry, status: HTMLElement): Promise<void> {
@@ -252,8 +264,9 @@ async function fill(e: Entry, status: HTMLElement): Promise<void> {
   if (tab.id === undefined)
     return void (status.textContent = T('No active page', 'Нет активной страницы'));
   const m = matchUrl(e.url, tab.url);
+  // на поддомене — тоже с вопросом: у чужого арендатора общего домена не должно оказаться пароля без ведома человека
   if (
-    m === 'none' &&
+    m !== 'exact' &&
     !confirm(
       T(
         `This entry is for ${e.url || 'another site'}, but the page is ${tab.url}. Fill anyway?`,
@@ -298,10 +311,7 @@ function render(list: HTMLElement, filter: string, status: HTMLElement): void {
   const q = filter.trim().toLowerCase();
   const rank = (e: Entry) => ({ exact: 0, subdomain: 1, none: 2 })[matchUrl(e.url, tab.url)];
   const shown = entries
-    .filter(
-      (e) =>
-        !q || `${e.title} ${e.username} ${e.url} ${e.tags.join(' ')}`.toLowerCase().includes(q),
-    )
+    .filter((e) => !q || searchText(e).includes(q))
     .filter((e) => q || rank(e) < 2 || entries.length <= 8)
     .sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title));
   list.replaceChildren();
@@ -357,9 +367,20 @@ function render(list: HTMLElement, filter: string, status: HTMLElement): void {
     );
     if (e.totp) {
       const tb = h('button', { type: 'button', 'data-testid': 'totp' }, 'TOTP');
-      tb.addEventListener('click', async () => {
-        const p = parseTotpInput(e.totp);
-        totpOut.textContent = `${await totp(p)} (${totpRemaining(p.period ?? 30)} ${T('s', 'с')})`;
+      let ticking: ReturnType<typeof setInterval> | undefined;
+      tb.addEventListener('click', () => {
+        clearInterval(ticking);
+        const show = async () => {
+          try {
+            const p = parseTotpInput(e.totp);
+            totpOut.textContent = `${await totp(p)} (${totpRemaining(p.period ?? 30)} ${T('s', 'с')})`;
+          } catch {
+            totpOut.textContent = T('Invalid TOTP secret', 'Неверный секрет TOTP');
+          }
+          if (!totpOut.isConnected) clearInterval(ticking);
+        };
+        ticking = setInterval(() => void show(), 1000);
+        void show();
       });
       row.lastElementChild!.append(tb, totpOut);
     }
@@ -419,8 +440,8 @@ function showEditor(existing?: Entry): void {
     { type: 'button', 'data-testid': 'f-generate' },
     T('Generate', 'Сгенерировать'),
   );
-  gen.addEventListener('click', () => {
-    pass.input.value = generatePassword({ length: 20 });
+  gen.addEventListener('click', async () => {
+    pass.input.value = await newPassword();
     pass.input.type = 'text';
   });
   const toggle = h('button', { type: 'button', 'data-testid': 'f-show' }, T('Show', 'Показать'));
@@ -520,8 +541,8 @@ async function showMain(): Promise<void> {
     { type: 'button', 'data-testid': 'generate' },
     T('Generate', 'Генератор'),
   );
-  genBtn.addEventListener('click', () => {
-    const pw = generatePassword({ length: 20 });
+  genBtn.addEventListener('click', async () => {
+    const pw = await newPassword();
     const phrase = generatePassphrase({ words: 5 });
     const pwCode = h('code', { 'data-testid': 'gen-password' }, pw);
     const copyPw = h('button', { type: 'button' }, T('Copy', 'Копировать'));

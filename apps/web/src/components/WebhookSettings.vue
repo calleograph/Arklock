@@ -17,6 +17,7 @@ const { t } = useI18n({
       intro:
         'Вебхуки позволяют Arklock автоматически уведомлять другие системы о событиях: например, о создании пользователя, изменении прав или ошибке безопасности.',
       howTitle: 'Как настроить и проверить',
+      confirmRemove: 'Удалить подключение? После сохранения его секрет восстановить нельзя.',
       how1: 'В принимающей системе (SIEM, чат, автоматизация) создайте адрес HTTPS, который принимает POST с JSON.',
       how2: 'Нажмите «Добавить вебхук», укажите адрес и, при желании, какие события нужны (например auth., admin.). Секрет подписи показывается один раз — сохраните его в принимающей системе.',
       how3: 'Нажмите «Проверить доставку»: Arklock отправит тестовое событие и покажет ответ получателя. Счётчики «доставлено / не доставлено» и последняя ошибка видны в строке вебхука.',
@@ -55,6 +56,7 @@ const { t } = useI18n({
       intro:
         'Webhooks let Arklock automatically notify other systems about events: for example, a user created, permissions changed or a security error.',
       howTitle: 'How to set up and check',
+      confirmRemove: 'Remove this connection? After saving, its secret cannot be restored.',
       how1: 'In the receiving system (SIEM, chat, automation) create an HTTPS address that accepts a POST with JSON.',
       how2: 'Press “Add a webhook”, enter the address and, if you like, the events you need (for example auth., admin.). The signing secret is shown once — save it in the receiving system.',
       how3: 'Press “Test delivery”: Arklock sends a test event and shows the receiver’s answer. The delivered / failed counters and the last error are shown in the webhook row.',
@@ -192,6 +194,9 @@ async function test(h: Hook, i: number): Promise<void> {
     results.value[i] = errorMessage(e, gt);
   }
 }
+function removeHook(i: number): void {
+  if (!hooks.value[i]?.id || window.confirm(t('confirmRemove'))) hooks.value.splice(i, 1);
+}
 </script>
 
 <template>
@@ -269,7 +274,7 @@ X-Arklock-Signature: sha256=3f5c…
         <div class="flex flex-wrap items-center gap-3">
           <SwitchField v-model="h.enabled" :label="t('enabled')" />
           <SwitchField v-if="h.id" v-model="h.newSecret" :label="t('newSecret')" />
-          <button type="button" class="btn-danger" @click="hooks.splice(i, 1)">
+          <button type="button" class="btn-danger" @click="removeHook(i)">
             {{ t('remove') }}
           </button>
           <button v-if="h.id" type="button" class="btn" @click="test(h, i)">

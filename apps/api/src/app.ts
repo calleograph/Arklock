@@ -149,7 +149,6 @@ export async function buildApp({ config, database }: AppDeps): Promise<FastifyIn
   app.addHook('onClose', async () => {
     ctx.shield.stop();
     ctx.access.stop();
-    await ctx.securityLog.flush();
   });
 
   app.addHook('onSend', async (_req, reply, payload) => {
@@ -224,7 +223,16 @@ export async function buildApp({ config, database }: AppDeps): Promise<FastifyIn
 
   const webDist = config.WEB_DIST ? path.resolve(config.WEB_DIST) : '';
   if (webDist && existsSync(webDist)) {
-    await app.register(fastifyStatic, { root: webDist, wildcard: false });
+    await app.register(fastifyStatic, {
+      root: webDist,
+      wildcard: false,
+      preCompressed: true,
+      // имя файла в /assets содержит отпечаток содержимого: его можно не перепроверять; остальное — как прежде
+      setHeaders: (res, file) => {
+        if (file.includes(`${path.sep}assets${path.sep}`))
+          res.header('cache-control', 'public, max-age=31536000, immutable');
+      },
+    });
     // SPA: неизвестные пути интерфейса отдают index.html, неизвестные пути API — JSON-ошибку 404.
     app.setNotFoundHandler((req, reply) => {
       // Файл с расширением (/assets/*.js и т.п.) — это не маршрут интерфейса: отсутствующий файл сборки получает 404,
@@ -285,6 +293,8 @@ export async function buildApp({ config, database }: AppDeps): Promise<FastifyIn
     clearInterval(mailTimer);
     mailAbort.abort();
     await mailRun;
+    // Сначала сброс журнала: onClose выполняются в обратном порядке, и база закрывается раньше флаша.
+    await ctx.securityLog.flush();
     await database.close();
   });
   return app;

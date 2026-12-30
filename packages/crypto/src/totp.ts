@@ -145,6 +145,8 @@ export function parseTotpInput(input: string): TotpParams {
   const digits = Number(url.searchParams.get('digits') ?? 6);
   const period = Number(url.searchParams.get('period') ?? 30);
   if (![6, 7, 8].includes(digits)) throw new CryptoFormatError('unsupported digits');
+  if (!Number.isInteger(period) || period < 1 || period > 300)
+    throw new CryptoFormatError('unsupported period');
   return {
     secret: secret.toUpperCase().replace(/[\s=-]/g, ''),
     digits: digits as 6 | 7 | 8,

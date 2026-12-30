@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { COLOR_CLASS, iconPath, type ObjectIcon } from '../services/objectIcons';
+import Icon from './Icon.vue';
 
 /**
  * Значок папки или записи: своё изображение, значок каталога в выбранном цвете
@@ -20,7 +21,7 @@ const path = computed(
   () => iconPath(props.icon?.name) ?? (props.kind === 'folder' ? iconPath('folder') : null),
 );
 const color = computed(() => COLOR_CLASS[props.icon?.color ?? 'default']);
-const letter = computed(() => (props.label || '?').trim().charAt(0).toUpperCase());
+const letter = computed(() => props.label.trim().charAt(0).toUpperCase());
 </script>
 
 <template>
@@ -49,7 +50,8 @@ const letter = computed(() => (props.label || '?').trim().charAt(0).toUpperCase(
     >
       <path :d="path" />
     </svg>
-    <template v-else>{{ letter }}</template>
+    <template v-else-if="letter">{{ letter }}</template>
+    <Icon v-else name="key" class="size-5" />
   </span>
   <span
     v-else

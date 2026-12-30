@@ -166,7 +166,7 @@ async function submit(): Promise<void> {
 
       <MfaSettings />
 
-      <form class="max-w-md space-y-3" @submit.prevent="submit">
+      <form class="form-grid" @submit.prevent="submit">
         <h2 class="font-medium">{{ t('security.changePassword') }}</h2>
         <label class="block text-sm">
           <span class="field-label">{{ t('security.currentPassword') }}</span>
@@ -204,7 +204,7 @@ async function submit(): Promise<void> {
         </p>
         <button
           type="submit"
-          class="rounded-md bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60"
+          class="rounded-md bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60 sm:col-span-2 sm:justify-self-start"
           :disabled="busy"
         >
           {{ busy ? t('common.working') : t('common.save') }}

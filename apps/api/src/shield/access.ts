@@ -42,7 +42,17 @@ export class AccessControl {
     if (this.timer) clearInterval(this.timer);
   }
 
-  async reload(): Promise<void> {
+  private reloading: Promise<void> | null = null;
+
+  /** Параллельные перечитывания схлопываются в одно, чтобы таймер не наслаивал запросы к БД. */
+  reload(): Promise<void> {
+    this.reloading ??= this.doReload().finally(() => {
+      this.reloading = null;
+    });
+    return this.reloading;
+  }
+
+  private async doReload(): Promise<void> {
     const [acc] = await this.db.select().from(settings).where(eq(settings.key, ACCESS_KEY));
     this.state = (acc?.value as AccessState | undefined) ?? { enabled: false };
     const rules = await this.db.select().from(ipRules).orderBy(asc(ipRules.createdAt));

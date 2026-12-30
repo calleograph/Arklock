@@ -74,7 +74,7 @@ function manifestPlugin(): Plugin {
         short_name: 'Arklock',
         description:
           'Arklock: search, autofill, TOTP and password generator. Secrets are decrypted only in your browser.',
-        version: process.env.EXT_VERSION ?? '1.13.0',
+        version: process.env.EXT_VERSION ?? '1.14.0',
         ...(FIREFOX
           ? {
               // Идентификатор нужен Firefox для хранилища и подписи; для публикации задайте свой: EXT_GECKO_ID
@@ -98,7 +98,16 @@ function manifestPlugin(): Plugin {
         background: FIREFOX
           ? { scripts: ['background.js'], type: 'module' }
           : { service_worker: 'background.js', type: 'module' },
-        permissions: ['activeTab', 'scripting', 'storage', 'alarms', 'clipboardWrite'],
+        // clipboardRead — чтобы стереть скопированный пароль, только если в буфере всё ещё он
+        permissions: [
+          'activeTab',
+          'scripting',
+          'storage',
+          'alarms',
+          'clipboardWrite',
+          'clipboardRead',
+          ...(FIREFOX ? [] : ['offscreen']),
+        ],
         optional_host_permissions: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
         // Только для проверочных сборок: WebDriver открывает окно расширения вкладкой, а Firefox пускает по адресу
         // moz-extension:// лишь на страницы из web_accessible_resources. В боевой сборке этого раздела нет.
@@ -125,7 +134,10 @@ export default defineConfig({
   plugins: [manifestPlugin()],
   // Проверочная сборка (EXT_TEST_HOSTS): окно расширения открывается во фрейме обычной страницы, где Firefox не даёт
   // storage.session и alarms; для проверок используется запасная область. В боевой сборке константа ложна и код удаляется.
-  define: { __TEST_BUILD__: JSON.stringify(!!process.env.EXT_TEST_HOSTS) },
+  define: {
+    __TEST_BUILD__: JSON.stringify(!!process.env.EXT_TEST_HOSTS),
+    __FIREFOX__: JSON.stringify(FIREFOX),
+  },
   base: './',
   build: {
     outDir: OUT_DIR,
@@ -135,6 +147,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: path.resolve(__dirname, 'popup.html'),
+        ...(FIREFOX ? {} : { offscreen: path.resolve(__dirname, 'offscreen.html') }),
         background: path.resolve(__dirname, 'src/background.ts'),
       },
       output: {

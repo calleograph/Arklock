@@ -419,6 +419,7 @@ async function toggleRule(r: Rule): Promise<void> {
   });
 }
 async function deleteRule(r: Rule): Promise<void> {
+  if (!confirm(t('common.confirmRemove'))) return;
   await guarded(async (headers) => {
     await api('DELETE', `/admin/shield/access/rules/${r.id}`, undefined, { headers });
     await loadAccess();
@@ -452,6 +453,7 @@ async function confirmAccess(): Promise<void> {
 // обратный отсчёт подтверждения: сервер сам откатит настройку по истечении срока
 const left = ref(0);
 let timer: ReturnType<typeof setInterval> | null = null;
+let after: ReturnType<typeof setTimeout> | undefined;
 function syncCountdown(): void {
   if (timer) clearInterval(timer);
   timer = null;
@@ -465,13 +467,16 @@ function syncCountdown(): void {
     if (left.value === 0 && timer) {
       clearInterval(timer);
       timer = null;
-      setTimeout(() => void loadAccess().catch(() => undefined), 12_000);
+      after = setTimeout(() => void loadAccess().catch(() => undefined), 12_000);
     }
   };
   tick();
   timer = setInterval(tick, 1000);
 }
-onBeforeUnmount(() => timer && clearInterval(timer));
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer);
+  clearTimeout(after);
+});
 async function saveProxies(): Promise<void> {
   const cidrs = proxiesText.value
     .split(/[\s,;]+/)
