@@ -102,8 +102,7 @@ function download(): void {
           <p>
             <span class="badge mr-2" :class="LEVEL_CLASS[f.level]">{{
               t(`diagrep.level.${f.level}`)
-            }}</span
-            >{{ f.title }}
+            }}</span>{{ f.title }}
           </p>
           <p v-if="f.fix" class="text-xs text-slate-600 dark:text-slate-300">
             <strong>{{ t('diagrep.fix') }}:</strong> {{ f.fix }}

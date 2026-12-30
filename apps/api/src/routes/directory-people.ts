@@ -4,6 +4,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { DEFAULT_KDF } from '@arklock/crypto';
 import { audit } from '../audit.js';
+import { AttemptLimiter } from '../rateLimit.js';
 import { adminGate } from '../auth/adminperm.js';
 import {
   accessAllowed,
@@ -289,7 +290,16 @@ export const registerDirectoryPeopleRoutes: FastifyPluginAsync<{ ctx: AppContext
   // ---- любой сотрудник: чтобы поделиться папкой или записью с человеком из домена. Условия: профили при первом входе
   // разрешено создавать, поиск от трёх букв, число созданных профилей ограничено
   const sharingActions = new Map<string, number[]>();
+  // подбор человека по мере ввода: запас на обычную работу, но не на выгрузку всего каталога
+  const lookups = new AttemptLimiter(60, 60_000);
   app.get('/directory/people', async (req) => {
+    const key = authOf(req).user.id;
+    const wait = lookups.retryAfter(key);
+    if (wait > 0)
+      throw new AppError(429, 'too_many_attempts', 'Too many searches, try again later', {
+        retryAfterSeconds: wait,
+      });
+    lookups.fail(key);
     const o = parse(searchQuery, req.query);
     const r = await search({ ...o, limit: Math.min(o.limit, 8) }, 3);
     // от пользователя скрыты технические подробности каталога

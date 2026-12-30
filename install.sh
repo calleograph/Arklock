@@ -389,7 +389,9 @@ run install -d -m 0750 "$CONFIG_DIR"
 run install -d -m 0750 "$DATA_ROOT"
 for d in backups state updater logs tmp blobs; do run install -d -m 0750 "$DATA_ROOT/$d"; done
 # Каталог обмена с помощником обновлений: контейнер приложения (непривилегированный) должен писать в него запросы.
-run chmod 1777 "$DATA_ROOT/updater"
+# пишут только root и пользователь node из контейнера (gid 1000), а не любая учётная запись хоста
+run chgrp 1000 "$DATA_ROOT/updater"
+run chmod 1770 "$DATA_ROOT/updater"
 # Вложения пишет непривилегированный пользователь контейнера (node, uid 1000).
 run chown 1000:1000 "$DATA_ROOT/blobs"
 
@@ -446,6 +448,8 @@ if fetch_release_image "$(app_version)" "$(git_commit)"; then
 else
   say "Сборка образа и запуск контейнеров (проект «$COMPOSE_PROJECT_NAME»)"
   build_flag=--build
+  # свежий базовый образ, а не лежащий в кэше; без сети сборка пойдёт из того, что есть
+  dc build --pull app || warn "Не удалось обновить базовый образ, используется локальный"
 fi
 dc up -d "$build_flag" --wait --wait-timeout 300 || { fail "Контейнеры не стали готовыми. Журналы: scripts/logs.sh"; dc ps || true; exit 1; }
 wait_ready 120 || bail "API не отвечает на проверку готовности"

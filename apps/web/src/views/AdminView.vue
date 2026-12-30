@@ -1674,8 +1674,7 @@ const fmt = (iso: string | null) => (iso ? when(iso) : '—');
               ></textarea>
               <div class="flex gap-2">
                 <button type="button" class="btn" data-testid="range-test" @click="testRange">
-                  {{ t('admin.test') }}</button
-                ><button
+                  {{ t('admin.test') }}</button><button
                   type="button"
                   class="btn-primary"
                   data-testid="range-save"

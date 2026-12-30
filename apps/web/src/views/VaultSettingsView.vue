@@ -709,8 +709,7 @@ void decryptEntry;
             <span
               class="badge mr-1"
               :class="risk(s.type) === 'high' ? 'text-red-700 dark:text-red-300' : ''"
-              >{{ t(`signalRisk.${risk(s.type)}`) }}</span
-            >{{ t(`issue.${s.type}`) }} —
+              >{{ t(`signalRisk.${risk(s.type)}`) }}</span>{{ t(`issue.${s.type}`) }} —
             {{ entryTitles.get(s.entryId) ?? s.entryId.slice(0, 8) }}
             <span v-if="s.cause" class="mr-1 text-xs text-slate-500" data-testid="signal-cause"
               >·

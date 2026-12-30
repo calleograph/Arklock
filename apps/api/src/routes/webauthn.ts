@@ -233,14 +233,14 @@ export const registerWebauthnRoutes: FastifyPluginAsync<{ ctx: AppContext }> = a
       req.body,
     );
     const userId = ctx.mfa.peek(body.challenge);
-    const expected = ctx.mfa.getWebauthn(body.challenge);
-    if (!userId || !expected)
-      throw new AppError(401, 'invalid_challenge', 'The sign-in step expired, start again');
     const wait = ctx.attempts.byIp.retryAfter(ipOf(req) ?? 'unknown');
     if (wait > 0)
       throw new AppError(429, 'too_many_attempts', 'Too many attempts, try again later', {
         retryAfterSeconds: wait,
       });
+    const expected = userId ? ctx.mfa.takeWebauthn(body.challenge) : undefined;
+    if (!userId || !expected)
+      throw new AppError(401, 'invalid_challenge', 'The sign-in step expired, start again');
     const response = body.response as unknown as AuthenticationResponseJSON;
     const [cred] = await db
       .select()

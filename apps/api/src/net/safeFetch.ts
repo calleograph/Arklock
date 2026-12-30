@@ -16,7 +16,18 @@ export class UnsafeUrlError extends Error {
   }
 }
 
-export function isForbiddenAddress(address: string): boolean {
+/** Единая запись IPv6 и IPv4 из `::ffff:…` — URL пишет его шестнадцатеричными группами, а не через точки. */
+export function normalizeAddress(address: string): string {
+  if (net.isIP(address) !== 6 || address.includes('%')) return address.toLowerCase();
+  const x = new URL(`http://[${address}]`).hostname.slice(1, -1);
+  const m = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(x);
+  if (!m) return x;
+  const [hi, lo] = [parseInt(m[1]!, 16), parseInt(m[2]!, 16)];
+  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+}
+
+export function isForbiddenAddress(raw: string): boolean {
+  const address = normalizeAddress(raw);
   const v = net.isIP(address);
   if (v === 4) {
     const [a, b] = address.split('.').map(Number) as [number, number];
@@ -34,11 +45,12 @@ export function isForbiddenAddress(address: string): boolean {
     );
   }
   if (v === 6) {
-    const x = address.toLowerCase();
-    if (x === '::' || x === '::1') return true;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(x);
-    if (mapped) return isForbiddenAddress(mapped[1]!);
-    return /^(fc|fd|fe[89ab]|ff)/.test(x) || x.startsWith('2001:db8') || x.startsWith('64:ff9b');
+    if (address === '::' || address === '::1') return true;
+    return (
+      /^(fc|fd|fe[89ab]|ff)/.test(address) ||
+      address.startsWith('2001:db8') ||
+      address.startsWith('64:ff9b')
+    );
   }
   return true;
 }

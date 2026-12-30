@@ -90,8 +90,12 @@ export class MfaChallenges {
   setWebauthn(token: string, challenge: string): void {
     this.webauthn.set(this.key(token), challenge);
   }
-  getWebauthn(token: string): string | undefined {
-    return this.webauthn.get(this.key(token));
+  /** Одноразово: два параллельных ответа с одной подписью не дают двух сеансов. */
+  takeWebauthn(token: string): string | undefined {
+    const k = this.key(token);
+    const challenge = this.webauthn.get(k);
+    this.webauthn.delete(k);
+    return challenge;
   }
 
   peek(token: string, now = Date.now()): string | null {

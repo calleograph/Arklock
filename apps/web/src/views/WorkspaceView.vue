@@ -1595,8 +1595,12 @@ void router;
           autofocus
         />
         <div class="flex justify-end gap-2">
-          <button type="button" class="btn" @click="dialog = null">{{ t('common.cancel') }}</button
-          ><button type="submit" class="btn-primary" data-testid="name-ok">
+          <button type="button" class="btn" @click="dialog = null">
+            {{ t('common.cancel') }}</button><button
+            type="submit"
+            class="btn-primary"
+            data-testid="name-ok"
+          >
             {{ t('common.save') }}
           </button>
         </div>

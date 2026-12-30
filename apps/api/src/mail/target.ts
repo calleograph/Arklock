@@ -1,5 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import net from 'node:net';
+import { normalizeAddress } from '../net/safeFetch.js';
 
 /**
  * Куда администратор может направить почту и проверку соединения. Внутренние почтовые серверы (Exchange в локальной
@@ -29,7 +30,8 @@ export function isForbiddenSmtpPort(port: number): boolean {
 }
 
 /** Адрес, на который почта не уходит никогда; loopback допускается только явно (тестовый стенд). */
-export function isForbiddenSmtpAddress(address: string, allowLoopback = false): boolean {
+export function isForbiddenSmtpAddress(raw: string, allowLoopback = false): boolean {
+  const address = normalizeAddress(raw);
   const v = net.isIP(address);
   if (v === 4) {
     const [a, b, c, d] = address.split('.').map(Number) as [number, number, number, number];
@@ -42,11 +44,8 @@ export function isForbiddenSmtpAddress(address: string, allowLoopback = false): 
     );
   }
   if (v === 6) {
-    const x = address.toLowerCase();
-    if (x === '::1') return !allowLoopback;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(x);
-    if (mapped) return isForbiddenSmtpAddress(mapped[1]!, allowLoopback);
-    return x === '::' || /^(fe[89ab]|ff)/.test(x) || x.startsWith('64:ff9b');
+    if (address === '::1') return !allowLoopback;
+    return address === '::' || /^(fe[89ab]|ff)/.test(address) || address.startsWith('64:ff9b');
   }
   return true;
 }

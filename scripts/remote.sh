@@ -159,8 +159,13 @@ cmd_import() {
     [[ "$ALLOWED_KEYS" == *" $k "* ]] || die "Неизвестный параметр настройки"
     R[$k]="$(unb64 "$v")"
   done < "$in"
-  # пустой секрет означает «оставить прежний» (только для того же типа и адреса)
-  if [ "${OLD[type]:-}" = "${R[type]:-}" ]; then
+  # пустой секрет означает «оставить прежний» (только для того же типа и адреса: иначе сохранённый пароль
+  # ушёл бы на чужой сервер или по незащищённому соединению)
+  local same=1
+  for k in type endpoint host port insecure_tls allow_http; do
+    [ "${OLD[$k]:-}" = "${R[$k]:-}" ] || same=0
+  done
+  if [ "$same" = 1 ]; then
     [ -n "${R[secret_key]:-}" ] || R[secret_key]="${OLD[secret_key]:-}"
     [ -n "${R[password]:-}" ] || R[password]="${OLD[password]:-}"
     [ -n "${R[ca_pem]:-}" ] || [ "${R[type]}" != s3 ] || R[ca_pem]="${OLD[ca_pem]:-}"

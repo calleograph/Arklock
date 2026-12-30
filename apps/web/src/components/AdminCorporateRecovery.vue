@@ -248,8 +248,11 @@ function toggleEnabled(): void {
             /></label>
             <div class="flex flex-wrap gap-2">
               <button type="button" class="btn" @click="generatePhrase">
-                {{ t('corpRecovery.generatePhrase') }}</button
-              ><button type="button" class="btn" @click="showPhrase = !showPhrase">
+                {{ t('corpRecovery.generatePhrase') }}</button><button
+                type="button"
+                class="btn"
+                @click="showPhrase = !showPhrase"
+              >
                 {{ showPhrase ? t('common.hide') : t('common.show') }}
               </button>
             </div>
@@ -314,8 +317,7 @@ function toggleEnabled(): void {
                 ? 'corpRecovery.disabled'
                 : 'corpRecovery.enabled',
             )
-          }}</span
-          ><button
+          }}</span><button
             type="button"
             class="btn"
             :disabled="busy"
@@ -370,8 +372,8 @@ function toggleEnabled(): void {
               {{ t('corpRecovery.packageReady') }}
             </p>
             <button type="button" class="btn" @click="clearSecrets">
-              {{ t('corpRecovery.forgetKeys') }}</button
-            ><label class="flex items-start gap-2 text-sm"
+              {{ t('corpRecovery.forgetKeys') }}</button><label
+              class="flex items-start gap-2 text-sm"
               ><input
                 v-model="recoveryConfirmed"
                 type="checkbox"

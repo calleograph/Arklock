@@ -99,8 +99,11 @@ const shown = computed(() => {
         data-testid="entry-journal-row"
       >
         <div class="flex flex-wrap justify-between gap-2">
-          <span class="font-medium">{{ actionLabel(row.action) }}</span
-          ><time class="text-xs text-slate-500" :datetime="row.at">{{ when(row.at) }}</time>
+          <span class="font-medium">{{ actionLabel(row.action) }}</span><time
+            class="text-xs text-slate-500"
+            :datetime="row.at"
+            >{{ when(row.at) }}</time
+          >
         </div>
         <p class="text-xs text-slate-500 [overflow-wrap:anywhere]">
           {{ row.actorName || row.actor || t('entryPanel.system')

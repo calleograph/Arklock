@@ -128,9 +128,11 @@ git -C "$REPO_ROOT" checkout --quiet --detach "$TARGET_COMMIT" || { state_set up
 upd_step 3 7 "Получение и сборка новой версии"
 upd_log "Сборка образа версии $TARGET_VERSION"
 export_build_info
+# исправления PostgreSQL и его системных библиотек приходят в том же теге образа; без сети остаётся прежний
+dc pull --quiet db >>"$DATA_ROOT/logs/update-build.log" 2>&1 || upd_log "Образ PostgreSQL не обновлён, используется локальный"
 if fetch_release_image "$TARGET_VERSION" "$TARGET_COMMIT"; then
   upd_log "Загружен готовый образ релиза $TARGET_VERSION"
-elif ! dc build app >"$DATA_ROOT/logs/update-build.log" 2>&1; then
+elif ! dc build --pull app >"$DATA_ROOT/logs/update-build.log" 2>&1; then
   git -C "$REPO_ROOT" checkout --quiet --detach "$CUR_COMMIT"
   ic_apply_legacy_bind "$REPO_ROOT" "$ENV_FILE" || true
   state_set update status failed_build; state_set update finished_at "$(date -u +%FT%TZ)"

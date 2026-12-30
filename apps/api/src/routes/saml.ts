@@ -298,7 +298,15 @@ export const registerSamlRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const len = Number(res.headers.get('content-length') ?? 0);
         if (len > 1_000_000) throw new Error('too large');
-        xml = (await res.text()).slice(0, 1_000_001);
+        // ответ без content-length читается по частям: память не растёт без предела
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        for await (const c of (res.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+          size += c.length;
+          if (size > 1_000_000) throw new Error('too large');
+          chunks.push(c);
+        }
+        xml = Buffer.concat(chunks).toString('utf8');
       } catch (e) {
         throw new AppError(
           502,

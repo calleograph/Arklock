@@ -934,8 +934,11 @@ const DIAG_LINK: Record<string, string> = {
             :disabled="busy || restoreConfirm !== restoring"
             data-testid="restore-go"
           >
-            {{ t('sys.backups.restore') }}</button
-          ><button type="button" class="btn" @click="restoring = ''">
+            {{ t('sys.backups.restore') }}</button><button
+            type="button"
+            class="btn"
+            @click="restoring = ''"
+          >
             {{ t('common.cancel') }}
           </button>
         </div>
@@ -1007,8 +1010,10 @@ const DIAG_LINK: Record<string, string> = {
         :data-testid="`storage-${c.id}`"
       >
         <div class="flex justify-between">
-          <span class="font-medium">{{ t(`sys.storage.${c.id}`) }}</span
-          ><span :class="levelClass(c.status)">{{ levelText(c.status) }}</span>
+          <span class="font-medium">{{ t(`sys.storage.${c.id}`) }}</span><span
+            :class="levelClass(c.status)"
+            >{{ levelText(c.status) }}</span
+          >
         </div>
         <div class="text-slate-500">
           {{ fmtBytes(c.bytes)
@@ -1027,8 +1032,7 @@ const DIAG_LINK: Record<string, string> = {
           data-testid="storage-report"
           @click="reconcile(false)"
         >
-          {{ t('sys.storage.check') }}</button
-        ><button
+          {{ t('sys.storage.check') }}</button><button
           type="button"
           class="btn"
           :disabled="busy"
@@ -1054,8 +1058,9 @@ const DIAG_LINK: Record<string, string> = {
       <div class="card divide-y divide-slate-200 text-sm dark:divide-slate-800">
         <div v-for="c in data.checks" :key="c.id" class="px-3 py-2" data-testid="diag-row">
           <div class="flex justify-between gap-2">
-            <span class="font-medium">{{ diagTitle(c) }}</span
-            ><span :class="levelClass(c.level)">{{ levelText(c.level) }}</span>
+            <span class="font-medium">{{ diagTitle(c) }}</span><span :class="levelClass(c.level)">{{
+              levelText(c.level)
+            }}</span>
           </div>
           <div class="text-slate-600 dark:text-slate-300">{{ diagText(c, 'detail') }}</div>
           <div v-if="diagText(c, 'cause')" class="text-xs text-slate-500">

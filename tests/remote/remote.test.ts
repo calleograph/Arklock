@@ -236,6 +236,34 @@ describe.skipIf(!haveTools)('remote backups: S3-compatible storage', () => {
     expect(r.out).toMatch(/HTTP 500|InternalError/);
   });
 
+  it('a stored secret is never carried over to another address', async () => {
+    const b64 = (v: string) => Buffer.from(v).toString('base64');
+    const load = (endpoint: string) => {
+      const file = path.join(dir, 'import.conf');
+      const values = {
+        type: 's3',
+        endpoint,
+        region: REGION,
+        bucket: BUCKET,
+        prefix: 'srv1',
+        access_key: ACCESS,
+        secret_key: '',
+        allow_http: '1',
+        insecure_tls: '0',
+      };
+      writeFileSync(
+        file,
+        Object.entries(values)
+          .map(([k, v]) => `${k}=${b64(v)}\n`)
+          .join(''),
+      );
+      return run(['import', file]);
+    };
+    expect((await configure()).code).toBe(0);
+    expect((await load(`http://127.0.0.1:${s3.port}`)).code).toBe(0);
+    expect((await load('http://attacker.invalid:9000')).code).not.toBe(0);
+  });
+
   it('delete removes a copy with its description; clear erases the configuration', async () => {
     const r = await run(['delete', N('20261006')]);
     expect(r.code, r.out).toBe(0);

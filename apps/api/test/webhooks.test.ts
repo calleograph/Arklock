@@ -1,6 +1,8 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { isForbiddenSmtpAddress } from '../src/mail/target.js';
+import { isForbiddenAddress } from '../src/net/safeFetch.js';
 import { createTestApp, TestClient } from './helpers.js';
 import { signWebhook } from '../src/webhooks.js';
 
@@ -121,4 +123,14 @@ it('the activity log filters by importance and labels every event', async () => 
   const info = await get('info');
   expect(info.every((i) => i.level === 'info')).toBe(true);
   expect(info.length + warning.length + critical.length).toBe(all.length);
+});
+
+describe('SSRF: IPv4, спрятанный в IPv6', () => {
+  it('запрещает внутренние адреса в любой записи', () => {
+    for (const a of ['::ffff:7f00:1', '::ffff:a9fe:a9fe', '0:0:0:0:0:ffff:0a00:0001', '0::1'])
+      expect(isForbiddenAddress(a), a).toBe(true);
+    expect(isForbiddenAddress('::ffff:808:808')).toBe(false);
+    expect(isForbiddenSmtpAddress('::ffff:a9fe:a9fe')).toBe(true);
+    expect(isForbiddenSmtpAddress('::ffff:7f00:1')).toBe(true);
+  });
 });
