@@ -251,13 +251,9 @@ async function copy(text: string, btn: HTMLButtonElement): Promise<void> {
   setTimeout(() => (btn.textContent = old), 1200);
 }
 
-/** Пароль по правилам генератора организации; без связи с сервером — по значениям по умолчанию. */
-async function newPassword(): Promise<string> {
-  const policy = await opened?.api
-    .call<Record<string, unknown>>('GET', '/auth/policy')
-    .catch(() => undefined);
-  return generatePassword(generatorFrom(policy ?? {}));
-}
+/** Правила генератора организации читаются заранее: кнопка «Сгенерировать» отвечает сразу. */
+let generator = generatorFrom({});
+const newPassword = (): string => generatePassword(generator);
 
 async function fill(e: Entry, status: HTMLElement): Promise<void> {
   status.className = 'err';
@@ -440,8 +436,8 @@ function showEditor(existing?: Entry): void {
     { type: 'button', 'data-testid': 'f-generate' },
     T('Generate', 'Сгенерировать'),
   );
-  gen.addEventListener('click', async () => {
-    pass.input.value = await newPassword();
+  gen.addEventListener('click', () => {
+    pass.input.value = newPassword();
     pass.input.type = 'text';
   });
   const toggle = h('button', { type: 'button', 'data-testid': 'f-show' }, T('Show', 'Показать'));
@@ -527,6 +523,10 @@ async function showMain(): Promise<void> {
   opened = opened ?? (await loadUnlocked());
   if (!opened) return showLogin();
   tab = await currentTab();
+  void opened.api
+    .call<Record<string, unknown>>('GET', '/auth/policy')
+    .then((raw) => (generator = generatorFrom(raw)))
+    .catch(() => undefined);
   clear();
   const status = h('div', { class: 'muted', 'data-testid': 'status' });
   const search = h('input', {
@@ -541,8 +541,8 @@ async function showMain(): Promise<void> {
     { type: 'button', 'data-testid': 'generate' },
     T('Generate', 'Генератор'),
   );
-  genBtn.addEventListener('click', async () => {
-    const pw = await newPassword();
+  genBtn.addEventListener('click', () => {
+    const pw = newPassword();
     const phrase = generatePassphrase({ words: 5 });
     const pwCode = h('code', { 'data-testid': 'gen-password' }, pw);
     const copyPw = h('button', { type: 'button' }, T('Copy', 'Копировать'));
